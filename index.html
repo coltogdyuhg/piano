@@ -46,6 +46,8 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
   <button data-show="Orange" hidden>Orange</button>
   <button data-show="Blue" hidden>Blue</button>
   <button data-show="Off" hidden>Off</button>
+  <button id="listen" hidden>🎧 Listen</button>
+  <button id="level" hidden></button>
   <button id="mine" hidden></button>
   <button id="replay" hidden>▶ Replay</button>
   <button id="theme"></button>
@@ -53,7 +55,7 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
   <button id="again">Start over</button>
   <button id="gen">✨ New song</button>
   <button id="open">Song from a file</button>
-  <input type="file" id="file" accept="audio/*,video/*,.mid,.midi" hidden>
+  <input type="file" id="file" hidden>
   <button id="keys">88 keys ✓</button>
   <button id="connect">🎹 Connect piano</button>
   <button id="ble">ᛒ Bluetooth</button>
@@ -62,6 +64,8 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
   <button id="tch" hidden></button>
   <button id="tval" hidden></button>
   <button id="toff" hidden>All off</button>
+  <button id="allch" hidden>Show all 16 channels</button>
+  <button id="allval" hidden>Show 16 values</button>
   <button data-save="Orange" hidden>Save Orange</button>
   <button data-save="Red" hidden>Save Red</button>
   <button data-save="Green" hidden>Save Green</button>
@@ -77,7 +81,7 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
 const $=id=>document.getElementById(id);
 const C={Orange:'#ff922b',Red:'#ff4256',Green:'#2ede78',Blue:'#4299ff'};
 const RAIN=['#ff4256','#ff922b','#ffd633','#2ede78','#4299ff','#aa66ff'];
-const THEMES=['Christmas','Orange','Red','Green','Blue','Rainbow'];
+const THEMES=['Hands','Christmas','Orange','Red','Green','Blue','Rainbow'];
 const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const seq=(l,bpm)=>{let t=0;const b=60/bpm;return l.map(([n,d])=>{const e={n,t,d:d*b*.9};t+=d*b;return e})};
 const bells=[[70,1],[69,.5],[70,.5],[67,1]];
@@ -89,7 +93,7 @@ const P={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
 const midi=k=>12*(+k.at(-1)+1)+P[k[0]]+(k[1]==='#'?1:k[1]==='b'?-1:0);
 /* "A2+E3:1" = keys together for 1 beat, "-:2" = rest */
 function hand(str,beat){let t=0;const out=[];for(const tok of str.trim().split(/\s+/)){const[ks,d]=tok.split(':');if(ks!=='-')for(const k of ks.split('+'))out.push({n:midi(k),t:t*beat,d:+d*beat*.95});t+=+d}return out}
-const both=(r,l,bpm)=>[...hand(r,60/bpm),...hand(l,60/bpm)].sort((a,b)=>a.t-b.t||a.n-b.n);
+const both=(r,l,bpm)=>[...hand(r,60/bpm).map(e=>({...e,h:'R'})),...hand(l,60/bpm).map(e=>({...e,h:'L'}))].sort((a,b)=>a.t-b.t||a.n-b.n);
 const rp=(s,n)=>(s+' ').repeat(n);
 /* Fur Elise opening, beat = one sixteenth */
 const eR='E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 -:1 C4:1 E4:1 A4:1 B4:2 -:1 E4:1 G#4:1 B4:1 C5:2 -:1 E4:1 E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 -:1 C4:1 E4:1 A4:1 B4:2 -:1 E4:1 C5:1 B4:1 A4:4';
@@ -105,14 +109,16 @@ const jR='E5:1 E5:1 E5:2 E5:1 E5:1 E5:2 E5:1 G5:1 C5:1.5 D5:.5 E5:4 F5:1 F5:1 F5
 const cC='C3:1 E3+G3:1 G2:1 E3+G3:1',cF='F2:1 A3+C4:1 C3:1 A3+C4:1',cG='G2:1 F3+B3:1 D3:1 F3+B3:1';
 const jL=[cC,cC,cC,cC,cF,cC,cG,'C3+E3+G3+C4:4'].join(' ');
 const songs=[
- {name:'Carol of the Bells (hard)',notes:both(carolR,carolL,150)},
- {name:'Für Elise (hard)',notes:both(eR,eL,280)},
+ {name:'Carol of the Bells',notes:both(carolR,carolL,150)},
+ {name:'Für Elise',notes:both(eR,eL,280)},
  {name:'Jingle Bells (two hands)',notes:both(jR,jL,120)}
 ];
 try{for(const s of JSON.parse(localStorage.getItem('songs'))||[])songs.push(s)}catch{}
-let full=true,cache=[],need=null,mode='learn',si=0,th=0,index=0,time=-2,base=60,recording=false,recorded=[],trail=[],sparks=[],keys=[],kbY=0,ac;
+let level=2,listening=null,full=true,cache=[],need=null,mode='learn',si=0,th=0,index=0,time=-2,base=60,recording=false,recorded=[],trail=[],sparks=[],keys=[],kbY=0,ac;
 const held=new Map(),black=n=>[1,3,6,8,10].includes(n%12),now=()=>performance.now()/1000;
-const color=i=>{const t=THEMES[th];return t==='Christmas'?(i%2?C.Green:C.Red):t==='Rainbow'?RAIN[i%6]:C[t]};
+const handOf=e=>e.h||(e.n<60?'L':'R');
+const noteColor=(e,i)=>THEMES[th]==='Hands'?(handOf(e)==='L'?C.Blue:C.Orange):color(i);
+const color=i=>{const t=THEMES[th];return t==='Hands'?C.Orange:t==='Christmas'?(i%2?C.Green:C.Red):t==='Rainbow'?RAIN[i%6]:C[t]};
 
 function sound(n){
   ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
@@ -122,16 +128,28 @@ function sound(n){
 }
 function steps(){
   const s=songs[si];
-  if(cache.song!==s){const out=[];for(const e of s.notes){const l=out.at(-1);if(l&&e.t-l.t<.06)l.notes.push(e);else out.push({t:e.t,notes:[e]})}cache=out;cache.song=s}
+  if(cache.song!==s||cache.level!==level){
+    let out=[];for(const e of s.notes){const l=out.at(-1);if(l&&e.t-l.t<.09)l.notes.push(e);else out.push({t:e.t,notes:[e]})}
+    if(level<2){
+      const split=s.notes.some(e=>handOf(e)==='R');
+      out=out.map(w=>{
+        const right=w.notes.filter(e=>!split||handOf(e)==='R'),left=w.notes.filter(e=>split&&handOf(e)==='L'),keep=[];
+        if(right.length)keep.push(right.reduce((a,b)=>b.n>a.n?b:a));           // the tune
+        if(level===1&&left.length)keep.push(left.reduce((a,b)=>b.n<a.n?b:a));  // plus the bass
+        return{t:w.t,notes:keep};
+      }).filter(w=>w.notes.length);
+    }
+    cache=out;cache.song=s;cache.level=level;
+  }
   return cache;
 }
-const pending=()=>{const w=steps()[index];if(!w)return null;if(!need||need.w!==w){need=new Set(w.notes.map(e=>e.n));need.w=w}return need};
+const pending=()=>{if(listening)return null;const w=steps()[index];if(!w)return null;if(!need||need.w!==w){need=new Set(w.notes.map(e=>e.n));need.w=w}return need};
 function press(n,id,midi){
   if(!midi)sound(n);
   const e={n,id,start:now(),color:color(mode==='learn'?index:recorded.length)};
   if(mode==='learn'){
     const p=pending();
-    if(p&&p.has(n)){burst(n,e.color);p.delete(n);if(!p.size){index++;need=null}}else e.color='#787e96';
+    if(p&&p.has(n)){e.color=noteColor(p.w.notes.find(q=>q.n===n),index);burst(n,e.color);p.delete(n);if(!p.size){index++;need=null}}else e.color='#787e96';
   }else{(recording?recorded:trail).push(e);burst(n,e.color)}
   held.set(id,e);
 }
@@ -151,12 +169,15 @@ function ui(){
   $('mine').textContent=mine?'Color my presses ✓':'Color my presses';
   for(const b of document.querySelectorAll('[data-show]')){b.hidden=!g;b.classList.toggle('on',b.dataset.show===show)}
   $('keys').textContent=full?'88 keys ✓':'Big keys';
+  $('listen').hidden=$('level').hidden=!l;
+  $('listen').textContent=listening?'■ Stop listening':'🎧 Listen';$('listen').classList.toggle('on',!!listening);
+  $('level').textContent=['Easy','Medium','Hard'][level]+' ›';
 }
-const restart=()=>{need=null;index=0;time=-2;ui()};
+const restart=()=>{listening=null;need=null;index=0;time=-2;ui()};
 const stopReplay=()=>{if(!replay)return;for(const a of replay.active)a.item.end=now();replay=null};
 const stop=()=>{recording=false;[...held.keys()].forEach(release);stopReplay();trail=[...recorded]};
 function go(m){
-  stop();mode=m;trail=[];
+  stop();listening=null;mode=m;trail=[];
   if(testing){testing=false;lightOff();sigs.clear();testUi()}
   $('home').hidden=m==='home';$('home').hidden=m!=='home';
   if(m==='learn')restart();else ui();
@@ -170,6 +191,22 @@ $('hFile').onclick=()=>{go('learn');$('file').click()};
 $('song').onclick=()=>{si=(si+1)%songs.length;restart()};
 $('theme').onclick=()=>{th=(th+1)%THEMES.length;ui()};
 $('again').onclick=restart;
+$('level').onclick=()=>{level=(level+1)%3;restart()};
+$('listen').onclick=()=>{
+  if(listening)return restart();
+  restart();listening={i:0,active:[]};time=-.5;ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();ui();
+};
+function listenTick(dt){
+  if(!listening)return;
+  const all=steps();time+=dt;
+  while(listening.i<all.length&&all[listening.i].t<=time){
+    for(const e of all[listening.i].notes){sound(e.n);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
+    listening.i++;
+  }
+  listening.active=listening.active.filter(a=>time<a.until);
+  index=Math.min(listening.i,all.length);
+  if(listening.i>=all.length&&!listening.active.length)restart();
+}
 $('keys').onclick=()=>{full=!full;ui()};
 $('down').onclick=()=>{base=Math.max(24,base-12)};
 $('up').onclick=()=>{base=Math.min(84,base+12)};
@@ -202,7 +239,7 @@ try{cal=JSON.parse(localStorage.getItem('cal'))||{}}catch{}
 function off(n){if(lit.has(n)&&out)out.send([0x80|(lit.get(n)-1),n,0]);lit.delete(n)}
 function lightOff(){[...lit.keys()].forEach(off)}
 function lightOn(n,c,v){if(out){out.send([0x90|(c-1),n,v]);lit.set(n,c)}}
-const nameAt=i=>THEMES[th]==='Christmas'?(i%2?'Green':'Red'):THEMES[th]==='Rainbow'?['Red','Orange','Green','Blue'][i%4]:THEMES[th];
+const nameAt=i=>THEMES[th]==='Hands'?'Orange':THEMES[th]==='Christmas'?(i%2?'Green':'Red'):THEMES[th]==='Rainbow'?['Red','Orange','Green','Blue'][i%4]:THEMES[th];
 let show='Red + Green',mine=false,replay=null;
 const FOUR=['Red','Orange','Green','Blue'];
 function showName(n){
@@ -214,7 +251,8 @@ function showName(n){
 }
 function desired(){
   const d=new Map();
-  if(mode==='learn'){const p=pending();if(p)for(const n of p)d.set(n,[nameAt(index),index])}
+  if(listening){for(const a of listening.active)d.set(a.e.n,[THEMES[th]==='Hands'?(handOf(a.e)==='L'?'Blue':'Orange'):nameAt(a.i),a.e.t])}
+  else if(mode==='learn'){const p=pending();if(p)for(const e of p.w.notes)if(p.has(e.n))d.set(e.n,[THEMES[th]==='Hands'?(handOf(e)==='L'?'Blue':'Orange'):nameAt(index),index])}
   else if(mode==='lights'){
     for(let n=21;n<=108;n++){const c=showName(n);if(c)d.set(n,[c,0])}
     if(mine)for(const e of held.values())d.set(e.n,[show==='Off'?'Red':showName(e.n),e.start]);
@@ -233,17 +271,24 @@ function testUi(){
   $('tester').textContent=testing?'Done setting up':'Set up colors';
   $('tch').textContent='Channel '+ch+' +';$('tval').textContent='Value '+val+' +';
   $('tester').classList.toggle('on',testing);
-  for(const b of document.querySelectorAll('#t1,#tch,#tval,#toff,[data-save]'))b.hidden=!testing;
+  for(const b of document.querySelectorAll('#t1,#tch,#tval,#toff,#allch,#allval,[data-save]'))b.hidden=!testing;
   for(const b of document.querySelectorAll('[data-save]'))b.classList.toggle('on',!!cal[b.dataset.save]);
 }
 const testLight=()=>{testUi();lightOff();lightOn(60,ch,val);say(out?'Sent channel '+ch+', value '+val:'Connect the piano first.')};
 $('tester').onclick=()=>{testing=!testing;lightOff();sigs.clear();testUi()};
 $('t1').onclick=testLight;
+function testMany(byChannel){
+  lightOff();if(!out)return say('Connect the piano first.');
+  for(let i=0;i<16;i++)lightOn(60+i,byChannel?i+1:ch,byChannel?val:1+i*8);
+  say(byChannel?'16 keys from middle C up (black keys too) = channels 1 to 16.':'16 keys from middle C up = values 1, 9, 17 … 121 on channel '+ch+'.');
+}
+$('allch').onclick=()=>testMany(true);
+$('allval').onclick=()=>testMany(false);
 $('tch').onclick=()=>{ch=ch%16+1;testLight()};
 $('tval').onclick=()=>{val=val%127+1;testLight()};
 $('toff').onclick=()=>{lightOff();if(out)for(let c=0;c<16;c++)out.send([0xb0|c,123,0])};
 for(const b of document.querySelectorAll('[data-save]'))b.onclick=()=>{cal[b.dataset.save]={ch,val};try{localStorage.setItem('cal',JSON.stringify(cal))}catch{}testUi();say(b.dataset.save+' saved')};
-function fromPiano([st,n,v]){const t=st&0xf0,id='m'+n;if(t===0x90&&v){release(id);press(n,id,true)}else if(t===0x80||t===0x90)release(id)}
+function fromPiano([st,n,v]){const t=st&0xf0,id='m'+n;if(t===0x90&&v){release(id);press(n,id,true)}else if(t===0x80||t===0x90){release(id);setTimeout(()=>sigs.delete(n),90)}}
 
 /* Bluetooth MIDI, talking to the piano directly */
 const BLE_SERVICE='03b80e5a-ede8-4b33-a751-6ce34ec4c700',BLE_IO='7772e5db-3868-4112-a1a9-f2669d106bf3';
@@ -302,6 +347,11 @@ $('connect').onclick=async()=>{
   }catch{say('The browser blocked MIDI. Allow it and try again.')}
 };
 
+/* keep the screen on (where the browser allows it) */
+let wake=null;
+async function stayAwake(){if(wake||!navigator.wakeLock||document.visibilityState!=='visible')return;try{wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}catch{}}
+addEventListener('pointerdown',stayAwake);addEventListener('click',stayAwake);addEventListener('visibilitychange',stayAwake);
+
 const cv=$('c'),x=cv.getContext('2d');
 function layout(w,h){
   let lo,hi;
@@ -328,12 +378,16 @@ function frame(){
   if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r)}
   x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);layout(w,h);
   if(THEMES[th]==='Christmas')for(let i=0;i<40;i++){x.fillStyle='#fff5';x.beginPath();x.arc((i*97.3)%w,(i*53.7+t*(14+i%5*6))%(kbY||1),1+i%3,0,7);x.fill()}
-  const bar=(n,y,len,c)=>{const k=keys.find(k=>k.n===n);if(!k)return;box(k.x+(full?.5:3),y,Math.max(3,k.w-(full?1:6)),len,full?3:8,c,full?6:14);if(len>20&&k.w>16){x.fillStyle='#14101e';x.font='bold 13px system-ui';x.textAlign='center';x.fillText(NAMES[n%12],k.x+k.w/2,y+len-6)}};
+  const bar=(n,y,len,c,tag='')=>{const k=keys.find(k=>k.n===n);if(!k)return;box(k.x+(full?.5:3),y,Math.max(3,k.w-(full?1:6)),len,full?3:8,c,full?6:14);if(len>20&&k.w>16){x.fillStyle='#14101e';x.font='bold 13px system-ui';x.textAlign='center';x.fillText(tag+NAMES[n%12],k.x+k.w/2,y+len-6)}};
   const want=mode==='learn'?pending():null;
   x.save();x.beginPath();x.rect(0,0,w,kbY);x.clip();
-  if(want){
+  listenTick(dt);
+  if(listening){
+    const all=steps();
+    for(let i=listening.i;i<all.length;i++){if(kbY-(all[i].t-time)*120<0)break;for(const e of all[i].notes){const len=Math.max(12,e.d*120);bar(e.n,kbY-(e.t-time)*120-len,len,noteColor(e,i))}}
+  }else if(want){
     const all=steps();time=Math.min(all[index].t,time+dt);
-    for(let i=index;i<all.length;i++){if(kbY-(all[i].t-time)*120<0)break;for(const e of all[i].notes){const len=Math.max(12,e.d*120);bar(e.n,kbY-(e.t-time)*120-len,len,color(i))}}
+    for(let i=index;i<all.length;i++){if(kbY-(all[i].t-time)*120<0)break;for(const e of all[i].notes){const len=Math.max(12,e.d*120);bar(e.n,kbY-(e.t-time)*120-len,len,noteColor(e,i),THEMES[th]==='Hands'?handOf(e)+' ':'')}}
   }else if(mode==='learn'){x.fillStyle='#fff';x.font='bold 30px system-ui';x.textAlign='center';x.fillText('You did it!',w/2,kbY/2)}
   else for(const e of recording?recorded:trail){const end=e.end??t,y=kbY-(t-e.start)*120,len=Math.max(8,(end-e.start)*120);if(y+len>0)bar(e.n,y,len,e.color)}
   x.restore();
@@ -341,11 +395,12 @@ function frame(){
   const down=new Map(mode==='lights'?Array.from({length:88},(_,i)=>i+21).filter(showName).map(n=>[n,C[showName(n)]]):[]);
   for(const e of held.values())down.set(e.n,mode==='lights'&&show!=='Off'?C[showName(e.n)]:e.color);
   if(replay)for(const a of replay.active)down.set(a.e.n,a.item.color);
+  if(listening)for(const a of listening.active)down.set(a.e.n,noteColor(a.e,a.i));
   for(const pass of[false,true])for(const k of keys){
     if(k.b!==pass)continue;
-    const lit=want&&want.has(k.n),c=down.get(k.n)||(lit?color(index):k.b?'#1c1a26':'#f4f2fa');
+    const lit=want&&want.has(k.n),keyColor=lit?noteColor(want.w.notes.find(e=>e.n===k.n),index):null,c=down.get(k.n)||(lit?keyColor:k.b?'#1c1a26':'#f4f2fa');
     box(k.x+(full?.3:1),kbY,k.w-(full?.6:2),k.h,full?2:6,c,lit?20:0);
-    if(lit){x.fillStyle=color(index);x.beginPath();x.arc(k.x+k.w/2,kbY-13,7,0,7);x.fill()}
+    if(lit){x.fillStyle=keyColor;x.beginPath();x.arc(k.x+k.w/2,kbY-13,7,0,7);x.fill()}
     if((!k.b||lit)&&k.w>16){x.fillStyle=k.b?'#fff':'#463c64';x.font='bold 13px system-ui';x.textAlign='center';x.fillText(NAMES[k.n%12],k.x+k.w/2,kbY+k.h-10)}
   }
   playback(t);syncLight();
@@ -377,16 +432,50 @@ function invent(){
   const a=phrase(),b=phrase(),home=mood.name==='Mysterious'?57:60;
   addSong(mood.name+' tune #'+(Math.random()*900+100|0),seq([].concat(a,a,b,a,[[home,4]]),mood.bpm));
 }
+/* pull the AAC sound out of an iPhone .mov/.mp4, for browsers that won't open the whole video */
+function soundFromVideo(buf){
+  const d=new DataView(buf),u=new Uint8Array(buf),name=p=>String.fromCharCode(...u.subarray(p,p+4));
+  function boxes(a,b){const out=[];while(a+8<=b){let size=d.getUint32(a),head=8;if(size===1){size=Number(d.getBigUint64(a+8));head=16}if(!size)size=b-a;if(size<head)break;out.push({type:name(a+4),from:a+head,to:Math.min(b,a+size)});a+=size}return out}
+  const child=(box,type)=>box&&boxes(box.from,box.to).find(c=>c.type===type);
+  const moov=boxes(0,buf.byteLength).find(c=>c.type==='moov');
+  for(const trak of moov?boxes(moov.from,moov.to).filter(c=>c.type==='trak'):[]){
+    const mdia=child(trak,'mdia'),hdlr=child(mdia,'hdlr');
+    if(!hdlr||name(hdlr.from+8)!=='soun')continue;
+    const stbl=child(child(mdia,'minf'),'stbl'),stsd=child(stbl,'stsd'),stsz=child(stbl,'stsz'),stsc=child(stbl,'stsc'),co=child(stbl,'stco')||child(stbl,'co64');
+    if(!stsd||!stsz||!stsc||!co)continue;
+    let p=stsd.from;while(p<stsd.to-4&&name(p)!=='esds')p++;
+    p+=8;let cfg=null;
+    while(p<stsd.to-2){const tag=u[p++];let len=0,b;do{b=u[p++];len=len<<7|b&127}while(b&128);
+      if(tag===3)p+=3;else if(tag===4)p+=13;else if(tag===5){cfg=[u[p],u[p+1]];break}else p+=len}
+    if(!cfg)continue;
+    const kind=cfg[0]>>3,rate=(cfg[0]&7)<<1|cfg[1]>>7,chans=cfg[1]>>3&15,profile=kind>=1&&kind<=4?kind-1:1;
+    const fixed=d.getUint32(stsz.from+4),count=d.getUint32(stsz.from+8),wide=co.type==='co64',chunks=d.getUint32(co.from+4),runs=d.getUint32(stsc.from+4),parts=[];
+    let s=0,run=0;
+    for(let c=0;c<chunks&&s<count;c++){
+      while(run+1<runs&&d.getUint32(stsc.from+8+(run+1)*12)<=c+1)run++;
+      let at=wide?Number(d.getBigUint64(co.from+8+c*8)):d.getUint32(co.from+8+c*4);
+      for(let k=d.getUint32(stsc.from+12+run*12);k>0&&s<count;k--,s++){
+        const size=fixed||d.getUint32(stsz.from+12+s*4),full=size+7;
+        parts.push(new Uint8Array([255,241,profile<<6|rate<<2|chans>>2,(chans&3)<<6|full>>11,full>>3&255,(full&7)<<5|31,252]),u.subarray(at,at+size));at+=size;
+      }
+    }
+    if(parts.length)return new Blob(parts).arrayBuffer();
+  }
+  return null;
+}
 /* notes (including chords) from sound, using Spotify's Basic Pitch model */
 async function listen(buf){
   say('Loading the note detector…');
   if(!window.transcribe)await new Promise((ok,no)=>{const t=document.createElement('script');t.src='transcribe.js';t.onload=ok;t.onerror=()=>{t.remove();no()};document.head.append(t)});
   ac??=new (window.AudioContext||window.webkitAudioContext)();
-  const a=await ac.decodeAudioData(buf),sec=Math.min(a.duration,180),off=new OfflineAudioContext(1,Math.ceil(sec*22050),22050);
+  let a;
+  try{a=await ac.decodeAudioData(buf.slice(0))}
+  catch(err){const inner=await soundFromVideo(buf);if(!inner)throw new Error('nosound');a=await ac.decodeAudioData(inner)}
+  const sec=Math.min(a.duration,180),off=new OfflineAudioContext(1,Math.ceil(sec*22050),22050);
   const src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();
   const found=await window.transcribe(await off.startRendering(),p=>say('Listening… '+Math.round(p*100)+'%'));
   const notes=found.filter(e=>e.a>.25&&e.n>=21&&e.n<=108).sort((a,b)=>a.t-b.t);
-  if(!notes.length)throw 0;
+  if(!notes.length)throw new Error('quiet');
   const t0=notes[0].t;
   return notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));
 }
@@ -416,7 +505,7 @@ function readMidi(buf){
     if(e.on){const o={n:e.n,t:secs(e.tick),d:.3};notes.push(o);open.set(e.n,o)}
     else if(open.has(e.n)){const o=open.get(e.n);o.d=Math.max(.05,secs(e.tick)-o.t);open.delete(e.n)}
   }
-  if(!notes.length)throw 0;
+  if(!notes.length)throw new Error('quiet');
   const t0=notes[0].t;notes.forEach(o=>o.t-=t0);return notes;
 }
 
@@ -428,7 +517,9 @@ $('file').onchange=async e=>{
     say('Opening…');const buf=await f.arrayBuffer();
     const notes=/\.midi?$/i.test(f.name)?readMidi(buf):await listen(buf);
     addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes');
-  }catch{say("Couldn't find a tune in that file. Try a clip with clear piano and no talking.")}
+  }catch(err){
+    const why=err.message==='nosound'?"I couldn't find sound this browser can open in it.":err.message==='quiet'?"I heard no clear notes. Check the recording has sound.":"Something went wrong ("+(err.name||'error')+").";
+    say(why+' File: '+f.name)}
   e.target.value='';
 };
 const snap=()=>({si,th});window.claude?.hot?.snapshot(snap);
