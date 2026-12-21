@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Piano Lights</title>
+<meta name="claude:search" content="A piano lesson game and song maker with glowing falling notes. Make new songs or turn a recording or MIDI file into a lesson. Tap the lit keys to play holiday and beginner songs, pick light colors, or record your own tutorial with notes that rise as you play.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;flex-direction:column;background:linear-gradient(#0e0c22,#22143a);color:#fff;font:15px system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);user-select:none;-webkit-user-select:none}
+header{padding:8px 10px;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+h1{font-size:20px;margin:0;flex:1 0 100%}
+button{background:#362d5c;color:#fff;border:0;border-radius:19px;padding:8px 13px;font:inherit}
+button.on{background:#ff7a28}
+canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
+</style>
+</head>
+<body>
+<style>
+[hidden]{display:none!important}
+#home{position:fixed;inset:0;z-index:5;overflow:auto;background:linear-gradient(#0e0c22,#2a1648);padding:calc(24px + env(safe-area-inset-top)) 16px 24px}
+#home h2{font-size:32px;margin:0 0 4px;text-align:center}
+#home p{color:#c8c3e6;text-align:center;margin:0 0 18px}
+#cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));max-width:720px;margin:auto}
+#cards button{border-radius:18px;padding:18px;text-align:left;font-size:18px;font-weight:700}
+#cards small{display:block;font-weight:400;font-size:13px;color:#c8c3e6;margin-top:4px}
+</style>
+<div id="home">
+  <h2>🎹 Piano Lights</h2><p>What do you want to do?</p>
+  <div id="cards">
+    <button id="hPlay">▶ Play a song<small>Follow the falling notes and lit keys</small></button>
+    <button id="hMake">⏺ Make a tutorial by playing<small>Your notes rise as you play, then replay them</small></button>
+    <button id="hFile">📁 Make a tutorial from a video or file<small>Screen recording, sound clip or MIDI</small></button>
+    <button id="hLights">🌈 Light show<small>Change the colors on your piano</small></button>
+  </div>
+</div>
+<header>
+  <h1>Piano Lights</h1>
+  <button id="goHome">🏠 Home</button>
+  <button data-show="Red + Green" hidden>Red + Green</button>
+  <button data-show="Moving" hidden>Moving</button>
+  <button data-show="Rainbow" hidden>Rainbow</button>
+  <button data-show="Red" hidden>Red</button>
+  <button data-show="Green" hidden>Green</button>
+  <button data-show="Orange" hidden>Orange</button>
+  <button data-show="Blue" hidden>Blue</button>
+  <button data-show="Off" hidden>Off</button>
+  <button id="mine" hidden></button>
+  <button id="replay" hidden>▶ Replay</button>
+  <button id="theme"></button>
+  <button id="song"></button>
+  <button id="again">Start over</button>
+  <button id="gen">✨ New song</button>
+  <button id="open">Song from a file</button>
+  <input type="file" id="file" accept="audio/*,video/*,.mid,.midi" hidden>
+  <button id="keys">88 keys ✓</button>
+  <button id="connect">🎹 Connect piano</button>
+  <button id="ble">ᛒ Bluetooth</button>
+  <button id="tester">Set up colors</button>
+  <button id="t1" hidden>Light middle C</button>
+  <button id="tch" hidden></button>
+  <button id="tval" hidden></button>
+  <button id="toff" hidden>All off</button>
+  <button data-save="Orange" hidden>Save Orange</button>
+  <button data-save="Red" hidden>Save Red</button>
+  <button data-save="Green" hidden>Save Green</button>
+  <button data-save="Blue" hidden>Save Blue</button>
+  <button id="down" hidden>◀ Lower</button>
+  <button id="up" hidden>Higher ▶</button>
+  <button id="rec" hidden>Record</button>
+  <button id="save" hidden>Save as lesson</button>
+</header>
+<div id="msg" role="status" style="padding:0 12px;color:#c8c3e6;font-size:13px"></div>
+<canvas id="c"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+const C={Orange:'#ff922b',Red:'#ff4256',Green:'#2ede78',Blue:'#4299ff'};
+const RAIN=['#ff4256','#ff922b','#ffd633','#2ede78','#4299ff','#aa66ff'];
+const THEMES=['Christmas','Orange','Red','Green','Blue','Rainbow'];
+const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const seq=(l,bpm)=>{let t=0;const b=60/bpm;return l.map(([n,d])=>{const e={n,t,d:d*b*.9};t+=d*b;return e})};
+const bells=[[70,1],[69,.5],[70,.5],[67,1]];
+const high=[[79,1],[79,.5],[79,.5],[77,.5],[75,.5],[74,1],[74,.5],[74,.5],[72,.5],[70,.5],[72,1],[72,.5],[72,.5],[74,.5],[72,.5],[67,1],[67,1],[67,1]];
+const jingle=[[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],[65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2]];
+const twinkle=[60,60,67,67,69,69,67,65,65,64,64,62,62,60].map((n,i)=>[n,i%7==6?2:1]);
+
+const P={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+const midi=k=>12*(+k.at(-1)+1)+P[k[0]]+(k[1]==='#'?1:k[1]==='b'?-1:0);
+/* "A2+E3:1" = keys together for 1 beat, "-:2" = rest */
+function hand(str,beat){let t=0;const out=[];for(const tok of str.trim().split(/\s+/)){const[ks,d]=tok.split(':');if(ks!=='-')for(const k of ks.split('+'))out.push({n:midi(k),t:t*beat,d:+d*beat*.95});t+=+d}return out}
+const both=(r,l,bpm)=>[...hand(r,60/bpm),...hand(l,60/bpm)].sort((a,b)=>a.t-b.t||a.n-b.n);
+const rp=(s,n)=>(s+' ').repeat(n);
+/* Fur Elise opening, beat = one sixteenth */
+const eR='E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 -:1 C4:1 E4:1 A4:1 B4:2 -:1 E4:1 G#4:1 B4:1 C5:2 -:1 E4:1 E5:1 D#5:1 E5:1 D#5:1 E5:1 B4:1 D5:1 C5:1 A4:2 -:1 C4:1 E4:1 A4:1 B4:2 -:1 E4:1 C5:1 B4:1 A4:4';
+const am='A2:1 E3:1 A3:1 -:3',em='E2:1 E3:1 G#3:1 -:3';
+const eL=['-:8',am,em,am,'-:6',am,em,'A2:1 E3:1 A3:1'].join(' ');
+/* Carol of the Bells */
+const ost='Bb4:1 A4:.5 Bb4:.5 G4:1',up='Bb5:1 A5:.5 Bb5:.5 G5:1';
+const bass='G3+Bb3+D4:3 F3+Bb3+D4:3 Eb3+G3+Bb3:3 D3+G3+Bb3:3';
+const carolTop='G5+Bb5:1 G5:.5 G5:.5 F5:.5 Eb5:.5 D5+F5:1 D5:.5 D5:.5 C5:.5 Bb4:.5 C5+Eb5:1 C5:.5 C5:.5 D5:.5 C5:.5 G4+Bb4:1 G4:1 G4:1';
+const carolR=[rp(ost,4),rp(ost,4),rp(up,4),carolTop,rp(up,2),rp(ost,2),'G4+Bb4+D5+G5:3'].join(' ');
+const carolL=['-:12',bass,bass,'G2+G3:3 Bb2+Bb3:3 C3+C4:3 G2+G3:3',bass,'G2+D3+G3:3'].join(' ');
+const jR='E5:1 E5:1 E5:2 E5:1 E5:1 E5:2 E5:1 G5:1 C5:1.5 D5:.5 E5:4 F5:1 F5:1 F5:1.5 F5:.5 F5:1 E5:1 E5:1 E5:.5 E5:.5 G5:1 G5:1 F5:1 D5:1 C5:4';
+const cC='C3:1 E3+G3:1 G2:1 E3+G3:1',cF='F2:1 A3+C4:1 C3:1 A3+C4:1',cG='G2:1 F3+B3:1 D3:1 F3+B3:1';
+const jL=[cC,cC,cC,cC,cF,cC,cG,'C3+E3+G3+C4:4'].join(' ');
+const songs=[
+ {name:'Carol of the Bells (hard)',notes:both(carolR,carolL,150)},
+ {name:'Für Elise (hard)',notes:both(eR,eL,280)},
+ {name:'Jingle Bells (two hands)',notes:both(jR,jL,120)}
+];
+try{for(const s of JSON.parse(localStorage.getItem('songs'))||[])songs.push(s)}catch{}
+let full=true,cache=[],need=null,mode='learn',si=0,th=0,index=0,time=-2,base=60,recording=false,recorded=[],trail=[],sparks=[],keys=[],kbY=0,ac;
+const held=new Map(),black=n=>[1,3,6,8,10].includes(n%12),now=()=>performance.now()/1000;
+const color=i=>{const t=THEMES[th];return t==='Christmas'?(i%2?C.Green:C.Red):t==='Rainbow'?RAIN[i%6]:C[t]};
+
+function sound(n){
+  ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+  const t=ac.currentTime,f=440*2**((n-69)/12),g=ac.createGain();
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+1.4);g.connect(ac.destination);
+  for(const[m,v]of[[1,1],[2,.3],[3,.1]]){const o=ac.createOscillator(),a=ac.createGain();o.frequency.value=f*m;a.gain.value=v;o.connect(a).connect(g);o.start(t);o.stop(t+1.4)}
+}
+function steps(){
+  const s=songs[si];
+  if(cache.song!==s){const out=[];for(const e of s.notes){const l=out.at(-1);if(l&&e.t-l.t<.06)l.notes.push(e);else out.push({t:e.t,notes:[e]})}cache=out;cache.song=s}
+  return cache;
+}
+const pending=()=>{const w=steps()[index];if(!w)return null;if(!need||need.w!==w){need=new Set(w.notes.map(e=>e.n));need.w=w}return need};
+function press(n,id,midi){
+  if(!midi)sound(n);
+  const e={n,id,start:now(),color:color(mode==='learn'?index:recorded.length)};
+  if(mode==='learn'){
+    const p=pending();
+    if(p&&p.has(n)){burst(n,e.color);p.delete(n);if(!p.size){index++;need=null}}else e.color='#787e96';
+  }else{(recording?recorded:trail).push(e);burst(n,e.color)}
+  held.set(id,e);
+}
+function release(id){const e=held.get(id);if(e){e.end=now();held.delete(id)}}
+function burst(n,c){const k=keys.find(k=>k.n===n);if(k)for(let i=0;i<22;i++)sparks.push({x:k.x+k.w/2,y:kbY,vx:(Math.random()-.5)*300,vy:-60-Math.random()*260,life:1,c})}
+
+function ui(){
+  const l=mode==='learn',m=mode==='make',g=mode==='lights';
+  $('song').textContent=songs[si].name+' ›';$('theme').textContent=THEMES[th]+' ›';
+  $('song').hidden=$('again').hidden=$('theme').hidden=!l;
+  $('gen').hidden=$('open').hidden=true;
+  $('rec').hidden=!m;$('down').hidden=$('up').hidden=!m||full;
+  $('rec').textContent=recording?'■ Stop':'⏺ Record';$('rec').classList.toggle('on',recording);
+  $('replay').hidden=$('save').hidden=!m||recording||!recorded.length;
+  $('replay').textContent=replay?'■ Stop replay':'▶ Replay';
+  $('tester').hidden=!g;$('mine').hidden=!g;
+  $('mine').textContent=mine?'Color my presses ✓':'Color my presses';
+  for(const b of document.querySelectorAll('[data-show]')){b.hidden=!g;b.classList.toggle('on',b.dataset.show===show)}
+  $('keys').textContent=full?'88 keys ✓':'Big keys';
+}
+const restart=()=>{need=null;index=0;time=-2;ui()};
+const stopReplay=()=>{if(!replay)return;for(const a of replay.active)a.item.end=now();replay=null};
+const stop=()=>{recording=false;[...held.keys()].forEach(release);stopReplay();trail=[...recorded]};
+function go(m){
+  stop();mode=m;trail=[];
+  if(testing){testing=false;lightOff();sigs.clear();testUi()}
+  $('home').hidden=m==='home';$('home').hidden=m!=='home';
+  if(m==='learn')restart();else ui();
+  if(m==='lights'&&!Object.keys(cal).length)say('Tap "Set up colors" once so your piano shows the right colors.');else say('');
+}
+$('goHome').onclick=()=>go('home');
+$('hPlay').onclick=()=>go('learn');
+$('hMake').onclick=()=>go('make');
+$('hLights').onclick=()=>go('lights');
+$('hFile').onclick=()=>{go('learn');$('file').click()};
+$('song').onclick=()=>{si=(si+1)%songs.length;restart()};
+$('theme').onclick=()=>{th=(th+1)%THEMES.length;ui()};
+$('again').onclick=restart;
+$('keys').onclick=()=>{full=!full;ui()};
+$('down').onclick=()=>{base=Math.max(24,base-12)};
+$('up').onclick=()=>{base=Math.min(84,base+12)};
+$('rec').onclick=()=>{if(recording)stop();else{stopReplay();recorded=[];trail=[];recording=true}ui()};
+$('mine').onclick=()=>{mine=!mine;ui()};
+for(const b of document.querySelectorAll('[data-show]'))b.onclick=()=>{show=b.dataset.show;ui()};
+const takeNotes=()=>{const first=recorded[0].start;return recorded.map(e=>({n:e.n,t:e.start-first,d:(e.end??e.start+.3)-e.start}))};
+$('replay').onclick=()=>{
+  if(replay)stopReplay();else{trail=[];replay={t0:now()+.3,i:0,notes:takeNotes().sort((a,b)=>a.t-b.t),active:[]}}
+  ui();
+};
+function playback(t){
+  if(!replay)return;
+  while(replay.i<replay.notes.length&&replay.t0+replay.notes[replay.i].t<=t){
+    const e=replay.notes[replay.i++],item={n:e.n,start:t,end:null,color:color(replay.i)};
+    trail.push(item);replay.active.push({e,item,until:t+e.d});sound(e.n);burst(e.n,item.color);
+  }
+  replay.active=replay.active.filter(a=>{if(t<a.until)return true;a.item.end=t;return false});
+  if(replay.i>=replay.notes.length&&!replay.active.length){replay=null;ui()}
+}
+$('save').onclick=()=>{
+  const mineSongs=songs.slice(3);
+  addSong('My song '+(mineSongs.length+1),takeNotes());say('Saved. Now follow your own tutorial.');
+};
+
+/* real piano (needs a browser with Web MIDI) */
+let out=null,ch=1,val=1,testing=false,litKey='',cal={};
+const lit=new Map();
+try{cal=JSON.parse(localStorage.getItem('cal'))||{}}catch{}
+function off(n){if(lit.has(n)&&out)out.send([0x80|(lit.get(n)-1),n,0]);lit.delete(n)}
+function lightOff(){[...lit.keys()].forEach(off)}
+function lightOn(n,c,v){if(out){out.send([0x90|(c-1),n,v]);lit.set(n,c)}}
+const nameAt=i=>THEMES[th]==='Christmas'?(i%2?'Green':'Red'):THEMES[th]==='Rainbow'?['Red','Orange','Green','Blue'][i%4]:THEMES[th];
+let show='Red + Green',mine=false,replay=null;
+const FOUR=['Red','Orange','Green','Blue'];
+function showName(n){
+  if(show==='Off')return null;
+  if(show==='Red + Green')return n%2?'Green':'Red';
+  if(show==='Rainbow')return FOUR[n%4];
+  if(show==='Moving')return (n+Math.floor(now()*2))%2?'Green':'Red';
+  return show;
+}
+function desired(){
+  const d=new Map();
+  if(mode==='learn'){const p=pending();if(p)for(const n of p)d.set(n,[nameAt(index),index])}
+  else if(mode==='lights'){
+    for(let n=21;n<=108;n++){const c=showName(n);if(c)d.set(n,[c,0])}
+    if(mine)for(const e of held.values())d.set(e.n,[show==='Off'?'Red':showName(e.n),e.start]);
+  }else if(replay)for(const a of replay.active)d.set(a.e.n,['Orange',a.e.t]);
+  return d;
+}
+const sigs=new Map();
+function syncLight(){
+  if(testing||!out)return;
+  const want=new Map();
+  for(const[n,[name,tag]]of desired()){const c=cal[name]||{ch,val};want.set(n,{c,sig:c.ch+','+c.val+','+tag})}
+  for(const n of[...sigs.keys()])if(want.get(n)?.sig!==sigs.get(n)){off(n);sigs.delete(n)}
+  for(const[n,w]of want)if(!sigs.has(n)){lightOn(n,w.c.ch,w.c.val);sigs.set(n,w.sig)}
+}
+function testUi(){
+  $('tester').textContent=testing?'Done setting up':'Set up colors';
+  $('tch').textContent='Channel '+ch+' +';$('tval').textContent='Value '+val+' +';
+  $('tester').classList.toggle('on',testing);
+  for(const b of document.querySelectorAll('#t1,#tch,#tval,#toff,[data-save]'))b.hidden=!testing;
+  for(const b of document.querySelectorAll('[data-save]'))b.classList.toggle('on',!!cal[b.dataset.save]);
+}
+const testLight=()=>{testUi();lightOff();lightOn(60,ch,val);say(out?'Sent channel '+ch+', value '+val:'Connect the piano first.')};
+$('tester').onclick=()=>{testing=!testing;lightOff();sigs.clear();testUi()};
+$('t1').onclick=testLight;
+$('tch').onclick=()=>{ch=ch%16+1;testLight()};
+$('tval').onclick=()=>{val=val%127+1;testLight()};
+$('toff').onclick=()=>{lightOff();if(out)for(let c=0;c<16;c++)out.send([0xb0|c,123,0])};
+for(const b of document.querySelectorAll('[data-save]'))b.onclick=()=>{cal[b.dataset.save]={ch,val};try{localStorage.setItem('cal',JSON.stringify(cal))}catch{}testUi();say(b.dataset.save+' saved')};
+function fromPiano([st,n,v]){const t=st&0xf0,id='m'+n;if(t===0x90&&v){release(id);press(n,id,true)}else if(t===0x80||t===0x90)release(id)}
+
+/* Bluetooth MIDI, talking to the piano directly */
+const BLE_SERVICE='03b80e5a-ede8-4b33-a751-6ce34ec4c700',BLE_IO='7772e5db-3868-4112-a1a9-f2669d106bf3';
+function readBle(view){
+  const b=new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
+  let i=1,status=0;
+  while(i<b.length){
+    if(b[i]&128){i++;if(i<b.length&&b[i]&128)status=b[i++];if(i>=b.length)break}  // time byte, then maybe a new status
+    if(status<0x80||status>=0xf0){i++;continue}
+    const size=(status&0xf0)===0xc0||(status&0xf0)===0xd0?1:2;
+    if(i+size>b.length)break;
+    fromPiano([status,b[i],size>1?b[i+1]:0]);i+=size;
+  }
+}
+function bleOutput(ch){
+  const queue=[];let busy=false;
+  const write=d=>ch.writeValueWithoutResponse?ch.writeValueWithoutResponse(d):ch.writeValue(d);
+  async function pump(){
+    if(busy)return;busy=true;
+    while(queue.length){
+      const ms=Math.floor(performance.now())%8192,packet=[0x80|(ms>>7)];
+      for(const m of queue.splice(0,4))packet.push(0x80|(ms&127),...m);  // fits the 20-byte limit
+      try{await write(new Uint8Array(packet))}catch{queue.length=0;say('Bluetooth stopped responding. Tap Bluetooth to reconnect.')}
+    }
+    busy=false;
+  }
+  return{send(m){queue.push([...m]);pump()}};
+}
+$('ble').onclick=async()=>{
+  if(!navigator.bluetooth)return say("This browser can't use Bluetooth directly. On iPhone, try the Bluefy browser, or pair inside your MIDI browser and tap Connect piano.");
+  try{
+    say('Pick your piano in the list…');
+    const device=await navigator.bluetooth.requestDevice({filters:[{services:[BLE_SERVICE]},{namePrefix:'Symphony'}],optionalServices:[BLE_SERVICE]});
+    say('Connecting…');
+    const io=await(await(await device.gatt.connect()).getPrimaryService(BLE_SERVICE)).getCharacteristic(BLE_IO);
+    await io.startNotifications();
+    io.addEventListener('characteristicvaluechanged',e=>readBle(e.target.value));
+    out=bleOutput(io);lit.clear();sigs.clear();
+    $('ble').classList.add('on');say('Connected by Bluetooth: '+(device.name||'piano'));
+    device.addEventListener('gattserverdisconnected',()=>{out=null;lit.clear();sigs.clear();$('ble').classList.remove('on');say('Bluetooth disconnected.')});
+  }catch(e){say(e.name==='NotFoundError'?'No piano picked. Turn on the piano\'s Bluetooth and try again.':"Bluetooth didn't connect. Unpair the piano from other devices and try again.")}
+};
+$('connect').onclick=async()=>{
+  if(!navigator.requestMIDIAccess)return say("This browser can't reach a piano. On iPhone, open this site in a MIDI browser app, not Safari.");
+  try{
+    const m=await navigator.requestMIDIAccess();
+    const hook=()=>{
+      const pick=l=>l.find(p=>/symphony|williams/i.test(p.name))||l[0];
+      const ins=[...m.inputs.values()];ins.forEach(p=>p.onmidimessage=null);
+      const i=pick(ins);out=pick([...m.outputs.values()])||null;lit.clear();sigs.clear();
+      if(i)i.onmidimessage=e=>fromPiano(e.data);
+      $('connect').classList.toggle('on',!!i);
+      say(i?'Connected: '+i.name:'No piano found. Check the cable and that the piano is on.');
+    };
+    m.onstatechange=hook;hook();
+  }catch{say('The browser blocked MIDI. Allow it and try again.')}
+};
+
+const cv=$('c'),x=cv.getContext('2d');
+function layout(w,h){
+  let lo,hi;
+  if(full){lo=21;hi=108}
+  else if(mode==='learn'){
+    const ns=songs[si].notes.map(e=>e.n);lo=Math.min(...ns);hi=Math.max(...ns);
+    if(black(lo))lo--;if(black(hi))hi++;
+    const count=()=>{let c=0;for(let n=lo;n<=hi;n++)c+=!black(n);return c};
+    while(count()<8){hi++;if(black(hi))hi++}
+  }else{lo=base;hi=base+16}
+  const kh=Math.min(190,h*.32);kbY=h-kh;
+  let whites=0;for(let n=lo;n<=hi;n++)whites+=!black(n);
+  const ww=w/whites;let i=0;keys=[];
+  for(let n=lo;n<=hi;n++){
+    if(black(n))keys.push({n,x:i*ww-ww*.32,w:ww*.64,h:kh*.6,b:true});
+    else keys.push({n,x:i++*ww,w:ww,h:kh,b:false});
+  }
+}
+function box(a,b,w,h,r,c,glow){x.shadowColor=c;x.shadowBlur=glow||0;x.fillStyle=c;x.beginPath();x.roundRect?x.roundRect(a,b,w,h,r):x.rect(a,b,w,h);x.fill();x.shadowBlur=0}
+let last=now();
+function frame(){
+  const t=now(),dt=Math.min(.1,t-last);last=t;
+  const w=cv.clientWidth,h=cv.clientHeight,r=devicePixelRatio||1;
+  if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=Math.round(w*r);cv.height=Math.round(h*r)}
+  x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);layout(w,h);
+  if(THEMES[th]==='Christmas')for(let i=0;i<40;i++){x.fillStyle='#fff5';x.beginPath();x.arc((i*97.3)%w,(i*53.7+t*(14+i%5*6))%(kbY||1),1+i%3,0,7);x.fill()}
+  const bar=(n,y,len,c)=>{const k=keys.find(k=>k.n===n);if(!k)return;box(k.x+(full?.5:3),y,Math.max(3,k.w-(full?1:6)),len,full?3:8,c,full?6:14);if(len>20&&k.w>16){x.fillStyle='#14101e';x.font='bold 13px system-ui';x.textAlign='center';x.fillText(NAMES[n%12],k.x+k.w/2,y+len-6)}};
+  const want=mode==='learn'?pending():null;
+  x.save();x.beginPath();x.rect(0,0,w,kbY);x.clip();
+  if(want){
+    const all=steps();time=Math.min(all[index].t,time+dt);
+    for(let i=index;i<all.length;i++){if(kbY-(all[i].t-time)*120<0)break;for(const e of all[i].notes){const len=Math.max(12,e.d*120);bar(e.n,kbY-(e.t-time)*120-len,len,color(i))}}
+  }else if(mode==='learn'){x.fillStyle='#fff';x.font='bold 30px system-ui';x.textAlign='center';x.fillText('You did it!',w/2,kbY/2)}
+  else for(const e of recording?recorded:trail){const end=e.end??t,y=kbY-(t-e.start)*120,len=Math.max(8,(end-e.start)*120);if(y+len>0)bar(e.n,y,len,e.color)}
+  x.restore();
+  box(0,kbY-4,w,4,0,'#ff7a28');
+  const down=new Map(mode==='lights'?Array.from({length:88},(_,i)=>i+21).filter(showName).map(n=>[n,C[showName(n)]]):[]);
+  for(const e of held.values())down.set(e.n,mode==='lights'&&show!=='Off'?C[showName(e.n)]:e.color);
+  if(replay)for(const a of replay.active)down.set(a.e.n,a.item.color);
+  for(const pass of[false,true])for(const k of keys){
+    if(k.b!==pass)continue;
+    const lit=want&&want.has(k.n),c=down.get(k.n)||(lit?color(index):k.b?'#1c1a26':'#f4f2fa');
+    box(k.x+(full?.3:1),kbY,k.w-(full?.6:2),k.h,full?2:6,c,lit?20:0);
+    if(lit){x.fillStyle=color(index);x.beginPath();x.arc(k.x+k.w/2,kbY-13,7,0,7);x.fill()}
+    if((!k.b||lit)&&k.w>16){x.fillStyle=k.b?'#fff':'#463c64';x.font='bold 13px system-ui';x.textAlign='center';x.fillText(NAMES[k.n%12],k.x+k.w/2,kbY+k.h-10)}
+  }
+  playback(t);syncLight();
+  sparks=sparks.filter(s=>(s.life-=dt*1.6)>0);
+  for(const s of sparks){s.x+=s.vx*dt;s.y+=s.vy*dt;s.vy+=500*dt;x.globalAlpha=s.life;x.fillStyle=s.c;x.beginPath();x.arc(s.x,s.y,1+s.life*3,0,7);x.fill()}
+  x.globalAlpha=1;
+  requestAnimationFrame(frame);
+}
+cv.addEventListener('pointerdown',e=>{
+  const b=cv.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top-kbY;if(py<0)return;
+  const k=[...keys].sort((a,b)=>b.b-a.b).find(k=>px>=k.x&&px<k.x+k.w&&py<k.h);
+  if(k){e.preventDefault();press(k.n,e.pointerId)}
+});
+for(const ev of['pointerup','pointercancel'])addEventListener(ev,e=>release(e.pointerId));
+
+/* song generator */
+const say=t=>$('msg').textContent=t;
+function addSong(name,notes){
+  songs.push({name,notes});
+  try{const m=JSON.parse(localStorage.getItem('songs'))||[];localStorage.setItem('songs',JSON.stringify([...m,{name,notes}]))}catch{}
+  stop();si=songs.length-1;mode='learn';trail=[];$('home').hidden=true;restart();
+}
+const pick=a=>a[Math.random()*a.length|0];
+function invent(){
+  const mood=pick([{name:'Happy',sc:[60,62,64,67,69,72,74,76],bpm:120},{name:'Calm',sc:[60,62,64,65,67,69,71,72],bpm:80},{name:'Mysterious',sc:[57,59,60,62,64,65,68,69],bpm:100}]);
+  const rhythms=[[1,1,1,1],[1,.5,.5,1,1],[2,1,1],[1,1,2],[.5,.5,1,2]];
+  let at=pick([2,3,4]);
+  const phrase=()=>{const out=[];for(let m=0;m<2;m++)for(const d of pick(rhythms)){at=Math.max(0,Math.min(7,at+pick([-2,-1,-1,0,1,1,2])));out.push([mood.sc[at],d])}return out};
+  const a=phrase(),b=phrase(),home=mood.name==='Mysterious'?57:60;
+  addSong(mood.name+' tune #'+(Math.random()*900+100|0),seq([].concat(a,a,b,a,[[home,4]]),mood.bpm));
+}
+/* notes (including chords) from sound, using Spotify's Basic Pitch model */
+async function listen(buf){
+  say('Loading the note detector…');
+  if(!window.transcribe)await new Promise((ok,no)=>{const t=document.createElement('script');t.src='transcribe.js';t.onload=ok;t.onerror=()=>{t.remove();no()};document.head.append(t)});
+  ac??=new (window.AudioContext||window.webkitAudioContext)();
+  const a=await ac.decodeAudioData(buf),sec=Math.min(a.duration,180),off=new OfflineAudioContext(1,Math.ceil(sec*22050),22050);
+  const src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();
+  const found=await window.transcribe(await off.startRendering(),p=>say('Listening… '+Math.round(p*100)+'%'));
+  const notes=found.filter(e=>e.a>.25&&e.n>=21&&e.n<=108).sort((a,b)=>a.t-b.t);
+  if(!notes.length)throw 0;
+  const t0=notes[0].t;
+  return notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));
+}
+function readMidi(buf){
+  const d=new DataView(buf);let p=0;
+  const u8=()=>d.getUint8(p++),u32=()=>{const v=d.getUint32(p);p+=4;return v},u16=()=>{const v=d.getUint16(p);p+=2;return v};
+  const vl=()=>{let v=0,b;do{b=u8();v=v<<7|b&127}while(b&128);return v};
+  if(u32()!==0x4d546864)throw 0;const hl=u32();u16();const nt=u16(),div=u16();p=8+hl;
+  if(div&0x8000)throw 0;
+  const ev=[],tempos=[{tick:0,us:500000}];
+  for(let t=0;t<nt&&p<buf.byteLength;t++){
+    u32();const len=u32(),end=p+len;let tick=0,status=0;
+    while(p<end){
+      tick+=vl();let b=d.getUint8(p);if(b&128){status=b;p++}
+      if(status===255){const type=u8(),l=vl();if(type===0x51)tempos.push({tick,us:d.getUint8(p)<<16|d.getUint16(p+1)});p+=l}
+      else if(status===240||status===247){const l=vl();p+=l}
+      else{const type=status&0xf0,ch=status&15,a=u8(),v=(type===0xc0||type===0xd0)?0:u8();
+        if(ch!==9&&(type===0x90||type===0x80))ev.push({tick,n:a,on:type===0x90&&v>0})}
+    }
+    p=end;
+  }
+  tempos.sort((a,b)=>a.tick-b.tick);
+  const secs=tick=>{let s=0,last=0,us=500000;for(const m of tempos){if(m.tick>tick)break;s+=(m.tick-last)*us/div/1e6;last=m.tick;us=m.us}return s+(tick-last)*us/div/1e6};
+  ev.sort((a,b)=>a.tick-b.tick);
+  const open=new Map(),notes=[];
+  for(const e of ev){
+    if(e.on){const o={n:e.n,t:secs(e.tick),d:.3};notes.push(o);open.set(e.n,o)}
+    else if(open.has(e.n)){const o=open.get(e.n);o.d=Math.max(.05,secs(e.tick)-o.t);open.delete(e.n)}
+  }
+  if(!notes.length)throw 0;
+  const t0=notes[0].t;notes.forEach(o=>o.t-=t0);return notes;
+}
+
+$('gen').onclick=invent;
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    say('Opening…');const buf=await f.arrayBuffer();
+    const notes=/\.midi?$/i.test(f.name)?readMidi(buf):await listen(buf);
+    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes');
+  }catch{say("Couldn't find a tune in that file. Try a clip with clear piano and no talking.")}
+  e.target.value='';
+};
+const snap=()=>({si,th});window.claude?.hot?.snapshot(snap);
+const boot=d=>{si=songs[d.si]?d.si:0;th=THEMES[d.th]?d.th:0;ui();requestAnimationFrame(frame)};
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
