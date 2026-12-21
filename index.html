@@ -157,13 +157,18 @@ function steps(){
   }
   return cache;
 }
-const pending=()=>{if(listening)return null;const w=steps()[index];if(!w)return null;if(!need||need.w!==w){need=new Set(w.notes.map(e=>e.n));need.w=w}return need};
+const pending=()=>{if(listening)return null;const w=steps()[index];if(!w)return null;if(!need||need.w!==w){need=new Set(w.notes.map(e=>e.n));need.w=w;need.since=now()}return need};
 function press(n,id,midi){
+  if(mode==='learn')pending();
   if(!midi)sound(n);
   const e={n,id,start:now(),color:color(mode==='learn'?index:recorded.length)};
   if(mode==='learn'){
     const p=pending();
-    if(p&&p.has(n)){e.color=noteColor(p.w.notes.find(q=>q.n===n),index);burst(n,e.color);p.delete(n);if(!p.size){index++;need=null}}else e.color='#787e96';
+    if(p&&p.has(n)){
+      e.color=noteColor(p.w.notes.find(q=>q.n===n),index);held.set(id,e);
+      const down=new Set([...held.values()].filter(h=>h.start>=p.since).map(h=>h.n));
+      if([...p].every(k=>down.has(k))){for(const k of p)burst(k,e.color);index++;need=null;pending()}
+    }else e.color='#787e96';
   }else{(recording?recorded:trail).push(e);burst(n,e.color)}
   held.set(id,e);
 }
