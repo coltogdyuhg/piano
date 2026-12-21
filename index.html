@@ -120,7 +120,21 @@ const handOf=e=>e.h||(e.n<60?'L':'R');
 const noteColor=(e,i)=>THEMES[th]==='Hands'?(handOf(e)==='L'?C.Blue:C.Orange):color(i);
 const color=i=>{const t=THEMES[th];return t==='Hands'?C.Orange:t==='Christmas'?(i%2?C.Green:C.Red):t==='Rainbow'?RAIN[i%6]:C[t]};
 
-function sound(n){
+/* iPhones keep web pages silent until a tap unlocks sound */
+function unlockSound(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+  ac??=new (window.AudioContext||window.webkitAudioContext)();
+  if(ac.state!=='running'){ac.resume();const q=ac.createBufferSource();q.buffer=ac.createBuffer(1,1,22050);q.connect(ac.destination);q.start()}
+}
+for(const ev of['touchend','click'])addEventListener(ev,unlockSound,true);
+const ringing=new Map();
+function sound(n,dur=.6){
+  if(out){                                  // connected: the piano itself plays it
+    clearTimeout(ringing.get(n));
+    out.send([0x90,n,80]);
+    ringing.set(n,setTimeout(()=>{ringing.delete(n);out&&out.send([0x80,n,0])},Math.max(.15,dur)*1000));
+    return;
+  }
   ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
   const t=ac.currentTime,f=440*2**((n-69)/12),g=ac.createGain();
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+1.4);g.connect(ac.destination);
@@ -200,7 +214,7 @@ function listenTick(dt){
   if(!listening)return;
   const all=steps();time+=dt;
   while(listening.i<all.length&&all[listening.i].t<=time){
-    for(const e of all[listening.i].notes){sound(e.n);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
+    for(const e of all[listening.i].notes){sound(e.n,e.d);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
     listening.i++;
   }
   listening.active=listening.active.filter(a=>time<a.until);
@@ -222,7 +236,7 @@ function playback(t){
   if(!replay)return;
   while(replay.i<replay.notes.length&&replay.t0+replay.notes[replay.i].t<=t){
     const e=replay.notes[replay.i++],item={n:e.n,start:t,end:null,color:color(replay.i)};
-    trail.push(item);replay.active.push({e,item,until:t+e.d});sound(e.n);burst(e.n,item.color);
+    trail.push(item);replay.active.push({e,item,until:t+e.d});sound(e.n,e.d);burst(e.n,item.color);
   }
   replay.active=replay.active.filter(a=>{if(t<a.until)return true;a.item.end=t;return false});
   if(replay.i>=replay.notes.length&&!replay.active.length){replay=null;ui()}
