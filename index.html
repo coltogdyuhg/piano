@@ -578,7 +578,7 @@ function splitHands(notes){
   const aIsLeft=avg(true)<avg(false);
   return keep.map(({e:{rgb,...e},a,b})=>({...e,h:(a<b)===aIsLeft?'L':'R'}));
 }
-async function watch(file){
+async function watch(file,limit=180){
   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';
   v.style.cssText='position:fixed;width:2px;height:2px;opacity:.01;pointer-events:none';document.body.append(v);
   const url=URL.createObjectURL(file);
@@ -586,7 +586,7 @@ async function watch(file){
   try{
     const ready=wait('loadeddata');v.src=url;v.load();await ready;
     if(!v.videoWidth||!isFinite(v.duration))return null;
-    const scale=Math.min(1,1400/Math.max(v.videoWidth,v.videoHeight)),vw=Math.round(v.videoWidth*scale),vh=Math.round(v.videoHeight*scale),dur=Math.min(v.duration,180);
+    const scale=Math.min(1,1400/Math.max(v.videoWidth,v.videoHeight)),vw=Math.round(v.videoWidth*scale),vh=Math.round(v.videoHeight*scale),dur=Math.min(v.duration,limit);
     const c=document.createElement('canvas'),g=c.getContext('2d',{willReadFrequently:true});
     const seek=async t=>{const done=wait('seeked');v.currentTime=t;await done};
     let w=vw,h=vh;
@@ -614,7 +614,7 @@ async function watch(file){
     if(notes.length<6)return null;
     const t0=notes[0].t;
     const out=splitHands(notes),t1=out.length?out[0].t:t0;
-    return out.map(e=>({...e,t:e.t-t1,d:Math.max(e.d,.14)}));
+    const res=out.map(e=>({...e,t:e.t-t1,d:Math.max(e.d,.14)}));res.start=t1;res.whole=v.duration<=limit;return res;
   }catch{return null}
   finally{v.remove();URL.revokeObjectURL(url)}
 }
@@ -628,14 +628,40 @@ function tidy(found){
   }).sort((a,b)=>a.t-b.t);
 }
 /* notes (including chords) from sound, using Spotify's Basic Pitch model */
-async function listen(buf){
+/* do the keys seen in the video match what the video sounds like? Real hands on a real piano don't. */
+function agreement(seen,heard,upTo){
+  const A=seen.map(e=>({n:e.n,t:e.t+seen.start})).filter(e=>e.t<upTo-1),B=heard.map(e=>({n:e.n,t:e.t+heard.start})).filter(e=>e.t<upTo-1);
+  let best={score:0,shift:0};
+  for(const shift of[0,-12,12,-24,24])for(let off=-.6;off<=.61;off+=.05){
+    const used=new Set();let hit=0;
+    for(const x of A){const i=B.findIndex((y,i)=>!used.has(i)&&y.n===x.n+shift&&Math.abs(y.t-x.t-off)<.15);if(i>=0){used.add(i);hit++}}
+    const score=2*hit/(A.length+B.length||1);
+    if(score>best.score+(shift&&!best.shift?.1:0))best={score,shift};
+  }
+  return{...best,heard:B.length};
+}
+/* a tutorial video is copied from its keys; any other video is listened to */
+async function fromVideo(f,buf){
+  const SAMPLE=45,quick=await watch(f,SAMPLE);
+  if(!quick)return{notes:await listen(buf)};
+  say('Checking the keys against the sound…');
+  let heard=null;try{heard=await listen(buf,SAMPLE)}catch{}
+  let shift=0;
+  if(heard){
+    const m=agreement(quick,heard,SAMPLE);
+    if(m.heard>=8){if(m.score<.5)return{notes:await listen(buf)};shift=m.shift}
+  }
+  const full=quick.whole?quick:await watch(f)||quick;   // short videos were already read
+  return{notes:full.map(e=>({...e,n:e.n+shift,h:e.h})),seen:true};
+}
+async function listen(buf,limit=180){
   const load=src=>new Promise((ok,no)=>{const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=()=>{t.remove();no(new Error('load'))};document.head.append(t)});
   say('Loading the piano listener…');
   ac??=new (window.AudioContext||window.webkitAudioContext)();
   let a;
   try{a=await ac.decodeAudioData(buf.slice(0))}
   catch(err){const inner=await soundFromVideo(buf);if(!inner)throw new Error('nosound');a=await ac.decodeAudioData(inner)}
-  const sec=Math.min(a.duration,180);
+  const sec=Math.min(a.duration,limit);
   const mono=async rate=>{const off=new OfflineAudioContext(1,Math.ceil(sec*rate),rate),src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();return off.startRendering()};
   let notes;
   try{
@@ -649,7 +675,7 @@ async function listen(buf){
   }
   if(!notes.length)throw new Error('quiet');
   const t0=notes[0].t;
-  return notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));
+  const res=notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));res.start=t0;return res;
 }
 function readMidi(buf){
   const d=new DataView(buf);let p=0;
@@ -688,9 +714,11 @@ $('file').onchange=async e=>{
   try{
     say('Opening…');const buf=await f.arrayBuffer();
     const midiFile=/\.midi?$/i.test(f.name);
-    const seen=!midiFile&&(f.type.startsWith('video')||/\.(mov|mp4|m4v|webm)$/i.test(f.name))?await watch(f):null;
-    const notes=midiFile?readMidi(buf):seen||await listen(buf);
-    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':' (by ear, check any odd ones)'));
+    let notes,seen=false;
+    if(midiFile)notes=readMidi(buf);
+    else if(f.type.startsWith('video')||/\.(mov|mp4|m4v|webm)$/i.test(f.name))({notes,seen=false}=await fromVideo(f,buf));
+    else notes=await listen(buf);
+    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':' (listened to the sound)'));
   }catch(err){
     const why=err.message==='nosound'?"I couldn't find sound this browser can open in it.":err.message==='quiet'?"I heard no clear notes. Check the recording has sound.":"Something went wrong ("+(err.name||'error')+").";
     say(why+' File: '+f.name)}
