@@ -509,25 +509,33 @@ function findKeyboard(px,w,h){
     if(keys.length<7)continue;
     const gaps=keys.slice(1).map((k,i)=>k.c-keys[i].c),small=[...gaps].sort((a,b)=>a-b)[Math.floor(gaps.length*.3)];
     // black keys come in groups of 2 and 3 with a wider gap between groups
-    const groups=[[keys[0]]];let bad=0;
-    gaps.forEach((g,i)=>{if(g>small*2.3)bad++;if(g>small*1.3)groups.push([]);groups.at(-1).push(keys[i+1])});
-    const inner=groups.slice(1,-1);
-    if(bad>1||inner.length<2||!inner.every((g,i)=>(g.length===2||g.length===3)&&(!i||g.length!==inner[i-1].length)))continue;
-    if(!best||keys.length>best.keys.length)best={y,keys,groups};
+    const groups=[[keys[0]]],far=[false];
+    gaps.forEach((g,i)=>{if(g>small*1.3){groups.push([]);far.push(g>small*2.3)}groups.at(-1).push(keys[i+1])});
+    // longest clean stretch of 2,3,2,3 (captions and buttons drawn over the keys break the rest)
+    let run=[],top=[];
+    groups.forEach((g,i)=>{const ok=g.length===2||g.length===3;
+      run=ok?(run.length&&!far[i]&&run.at(-1).length!==g.length?[...run,g]:[g]):[];
+      if(run.length>top.length)top=run});
+    const good=top.flat();
+    if(top.length<3||good.length<7)continue;
+    if(!best||good.length>best.keys.length)best={y,keys:good,groups:top};
   }
   if(!best)return null;
   const{y,keys,groups}=best;
   // which group is C#-D#? then count keys from it
-  const gi=groups.findIndex((g,i)=>i>0&&i<groups.length-1),firstIsTwo=groups[gi].length===2;
-  const twos=groups.filter((g,i)=>g.length===2&&(i>0&&i<groups.length-1||(gi%2===i%2)===firstIsTwo));
-  if(!twos.length)return null;
+  const firstIsTwo=groups[0].length===2,twos=groups.filter(g=>g.length===2);
   const spans=twos.slice(1).map((g,i)=>g[0].c-twos[i][0].c);
-  const octave=spans.length?spans.sort((a,b)=>a-b)[spans.length>>1]:(groups[gi+1][0].c-groups[gi][0].c)*(firstIsTwo?7/3:7/4);
+  const octave=spans.length?spans.sort((a,b)=>a-b)[spans.length>>1]:(groups[1][0].c-groups[0][0].c)*(firstIsTwo?7/3:7/4);
   const ww=octave/7,anchor=twos[0][0].c-.92*ww;               // left edge of a C
   // bottom of the black keys, then a row where only white keys are
-  const k=keys[keys.length>>1],bx=Math.round(k.c);let bottom=y;while(bottom<h-1&&lum(bx,bottom)<80)bottom++;
-  let top=y;while(top>0&&y-top<h*.25&&lum(bx,top)<80)top--;
-  const len=Math.max(10,bottom-top),whiteY=Math.min(h-2,Math.round(bottom+len*.25)),blackY=Math.round(bottom-len*.25);
+  // the black-key band: black keys dark AND the white gaps beside them bright, across most of the keyboard
+  const gapX=groups.flatMap(g=>g.slice(1).map((k,i)=>Math.round((k.c+g[i].c)/2)));
+  const most=(xs,yy,f)=>xs.filter(x=>f(lum(x,yy))).length>xs.length*.5,keyX=keys.map(k=>Math.round(k.c));
+  const band=yy=>most(keyX,yy,v=>v<95)&&most(gapX,yy,v=>v>110);
+  let top=y,bottom=y;
+  while(top>0&&(band(top-1)||top>3&&band(top-3)))top--;
+  while(bottom<h-1&&most(keyX,bottom,v=>v<95))bottom++;
+  const len=Math.max(10,bottom-top),whiteY=Math.min(h-2,Math.round(bottom+len*.13)),blackY=Math.round(bottom-len*.25);
   // pick the octave numbers: a full piano is exact, otherwise put middle C near the centre
   const first=Math.ceil((0-anchor)/octave)-1,mids=[.5,1.5,2.5,3.5,4.5,5.5,6.5],sharps=[.92,2.05,3.9,5,6.1];
   const spots=[];
@@ -538,7 +546,8 @@ function findKeyboard(px,w,h){
   let base;
   if(w/ww>50){const low=Math.min(...spots.map(s=>s.o*12+s.semi));base=21-low;base=Math.round(base/12)*12}
   else base=60-Math.round((w/2-anchor)/octave-.5)*12;
-  return{spots:spots.map(s=>({n:base+s.o*12+s.semi,x:Math.round(s.x),y:s.y,r:Math.max(1,Math.round(ww*.15))})).filter(s=>s.n>=21&&s.n<=108),count:keys.length};
+  const whites=spots.filter(s=>s.y===whiteY),bright=whites.filter(s=>lum(Math.round(s.x),s.y)>120).length/(whites.length||1);
+  return{score:keys.length*(bright>.7?bright:0),spots:spots.map(s=>({n:base+s.o*12+s.semi,x:Math.round(s.x),y:s.y,r:Math.max(1,Math.round(ww*.15))})).filter(s=>s.n>=21&&s.n<=108),count:keys.length};
 }
 function notesFromFrames(times,frames){
   const count=frames[0].length,notes=[];
@@ -548,8 +557,8 @@ function notesFromFrames(times,frames){
     for(let i=0;i<=frames.length;i++){
       const s=i<frames.length?frames[i][k].c:null;
       const pressed=s&&Math.hypot(s[0]-base[0],s[1]-base[1],s[2]-base[2])>60&&Math.max(...s)-Math.min(...s)>50;
-      if(pressed){if(!on)on={from:i,sum:[0,0,0],m:0};for(let c=0;c<3;c++)on.sum[c]+=s[c];on.m++}
-      else if(on){if(on.m>=2)notes.push({n:frames[0][k].n,t:times[on.from],d:(times[i]??times[i-1]+.07)-times[on.from],rgb:on.sum.map(v=>v/on.m)});on=null}
+      if(pressed){if(!on)on={from:i,sum:[0,0,0],m:0,peak:0};on.peak=Math.max(on.peak,Math.hypot(s[0]-base[0],s[1]-base[1],s[2]-base[2]));for(let c=0;c<3;c++)on.sum[c]+=s[c];on.m++}
+      else if(on){if(on.m>=2||on.peak>120)notes.push({n:frames[0][k].n,t:times[on.from],d:(times[i]??times[i-1]+.07)-times[on.from],rgb:on.sum.map(v=>v/on.m)});on=null}
     }
   }
   return notes.sort((a,b)=>a.t-b.t||a.n-b.n);
@@ -558,12 +567,16 @@ function notesFromFrames(times,frames){
 function splitHands(notes){
   const hue=([r,g,b])=>{const M=Math.max(r,g,b),m=Math.min(r,g,b),d=M-m||1;const h=M===r?((g-b)/d+6)%6:M===g?(b-r)/d+2:(r-g)/d+4;return h/6*2*Math.PI};
   const hs=notes.map(e=>hue(e.rgb)),dist=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
-  let A=hs[0],B=hs.reduce((p,h)=>dist(h,A)>dist(p,A)?h:p,A);
-  if(dist(A,B)<.6)return notes.map(({rgb,...e})=>({...e,h:e.n<60?'L':'R'}));
-  const inA=hs.map(h=>dist(h,A)<dist(h,B));
-  const avg=f=>{const l=notes.filter((_,i)=>inA[i]===f);return l.reduce((s,e)=>s+e.n,0)/l.length};
+  // the hand colors are the common ones; a rare third color is a button or caption flashing over the keys
+  const near=h=>hs.filter(o=>dist(o,h)<.4).length;
+  const A=hs.reduce((p,h)=>near(h)>near(p)?h:p,hs[0]);
+  const rest=hs.filter(h=>dist(h,A)>=.6),B=rest.reduce((p,h)=>near(h)>near(p)?h:p,rest[0]);
+  if(B===undefined||near(B)<Math.max(3,hs.length*.04))
+    return notes.filter((_,i)=>dist(hs[i],A)<.6).map(({rgb,...e})=>({...e,h:e.n<60?'L':'R'}));
+  const keep=notes.map((e,i)=>({e,a:dist(hs[i],A),b:dist(hs[i],B)})).filter(x=>Math.min(x.a,x.b)<.6);
+  const avg=f=>{const l=keep.filter(x=>(x.a<x.b)===f);return l.reduce((s,x)=>s+x.e.n,0)/l.length};
   const aIsLeft=avg(true)<avg(false);
-  return notes.map(({rgb,...e},i)=>({...e,h:inA[i]===aIsLeft?'L':'R'}));
+  return keep.map(({e:{rgb,...e},a,b})=>({...e,h:(a<b)===aIsLeft?'L':'R'}));
 }
 async function watch(file){
   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';
@@ -573,23 +586,35 @@ async function watch(file){
   try{
     const ready=wait('loadeddata');v.src=url;v.load();await ready;
     if(!v.videoWidth||!isFinite(v.duration))return null;
-    const scale=Math.min(1,900/v.videoWidth),w=Math.round(v.videoWidth*scale),h=Math.round(v.videoHeight*scale),dur=Math.min(v.duration,180);
-    const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d',{willReadFrequently:true});
-    const seek=async t=>{const done=wait('seeked');v.currentTime=t;await done;g.drawImage(v,0,0,w,h);return g.getImageData(0,0,w,h).data};
+    const scale=Math.min(1,1400/Math.max(v.videoWidth,v.videoHeight)),vw=Math.round(v.videoWidth*scale),vh=Math.round(v.videoHeight*scale),dur=Math.min(v.duration,180);
+    const c=document.createElement('canvas'),g=c.getContext('2d',{willReadFrequently:true});
+    const seek=async t=>{const done=wait('seeked');v.currentTime=t;await done};
+    let w=vw,h=vh;
+    const grab=turn=>{                       // turn the picture so the keyboard lies flat
+      w=turn?vh:vw;h=turn?vw:vh;if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+      g.setTransform(1,0,0,1,0,0);
+      if(turn===1)g.setTransform(0,1,-1,0,vh,0);else if(turn===-1)g.setTransform(0,-1,1,0,0,vw);
+      g.drawImage(v,0,0,vw,vh);return g.getImageData(0,0,w,h).data;
+    };
     say('Looking for a keyboard in the video…');
     let board=null;
-    for(const f of[.02,.15,.35,.55,.75]){const found=findKeyboard(await seek(dur*f+.01),w,h);if(found&&(!board||found.count>board.count))board=found}
+    for(const f of[.1,.35,.6,.85]){
+      await seek(dur*f);
+      for(const turn of[0,1,-1]){const px=grab(turn),found=findKeyboard(px,w,h);if(found&&found.score>0&&(!board||found.score>board.score))board={...found,turn}}
+    }
     if(!board)return null;
+    grab(board.turn);
     const times=[],frames=[];
-    for(let t=.01,i=0;t<dur;t+=1/20,i++){
-      const px=await seek(t);
+    for(let t=.01,i=0;t<dur;t+=1/30,i++){
+      await seek(t);const px=grab(board.turn);
       times.push(t);frames.push(board.spots.map(s=>{const sum=[0,0,0];let m=0;for(let x=Math.max(0,s.x-s.r);x<=Math.min(w-1,s.x+s.r);x++){const p=(s.y*w+x)*4;for(let k=0;k<3;k++)sum[k]+=px[p+k];m++}return{n:s.n,c:sum.map(q=>q/m)}}));
       if(i%10===0)say('Watching the video… '+Math.round(t/dur*100)+'%');
     }
     const notes=notesFromFrames(times,frames);
     if(notes.length<6)return null;
     const t0=notes[0].t;
-    return splitHands(notes).map(e=>({...e,t:e.t-t0}));
+    const out=splitHands(notes),t1=out.length?out[0].t:t0;
+    return out.map(e=>({...e,t:e.t-t1,d:Math.max(e.d,.14)}));
   }catch{return null}
   finally{v.remove();URL.revokeObjectURL(url)}
 }
