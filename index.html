@@ -629,16 +629,24 @@ function tidy(found){
 }
 /* notes (including chords) from sound, using Spotify's Basic Pitch model */
 async function listen(buf){
-  say('Loading the note detector…');
-  if(!window.transcribe)await new Promise((ok,no)=>{const t=document.createElement('script');t.src='transcribe.js';t.onload=ok;t.onerror=()=>{t.remove();no()};document.head.append(t)});
+  const load=src=>new Promise((ok,no)=>{const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=()=>{t.remove();no(new Error('load'))};document.head.append(t)});
+  say('Loading the piano listener…');
   ac??=new (window.AudioContext||window.webkitAudioContext)();
   let a;
   try{a=await ac.decodeAudioData(buf.slice(0))}
   catch(err){const inner=await soundFromVideo(buf);if(!inner)throw new Error('nosound');a=await ac.decodeAudioData(inner)}
-  const sec=Math.min(a.duration,180),off=new OfflineAudioContext(1,Math.ceil(sec*22050),22050);
-  const src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();
-  const found=await window.transcribe(await off.startRendering(),p=>say('Listening… '+Math.round(p*100)+'%'));
-  const notes=tidy(found);
+  const sec=Math.min(a.duration,180);
+  const mono=async rate=>{const off=new OfflineAudioContext(1,Math.ceil(sec*rate),rate),src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();return off.startRendering()};
+  let notes;
+  try{
+    if(!window.pianoRead)await load('piano.js');
+    notes=await window.pianoRead(await mono(44100),p=>say('Listening closely… '+Math.round(p*100)+'% (can take a few minutes, keep the app open)'));
+  }catch(err){
+    console.warn('piano listener failed',err);
+    say('Using the simpler listener…');
+    if(!window.transcribe)await load('transcribe.js');
+    notes=tidy(await window.transcribe(await mono(22050),p=>say('Listening… '+Math.round(p*100)+'%')));
+  }
   if(!notes.length)throw new Error('quiet');
   const t0=notes[0].t;
   return notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));
@@ -682,7 +690,7 @@ $('file').onchange=async e=>{
     const midiFile=/\.midi?$/i.test(f.name);
     const seen=!midiFile&&(f.type.startsWith('video')||/\.(mov|mp4|m4v|webm)$/i.test(f.name))?await watch(f):null;
     const notes=midiFile?readMidi(buf):seen||await listen(buf);
-    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':' (by ear, so expect mistakes)'));
+    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':' (by ear, check any odd ones)'));
   }catch(err){
     const why=err.message==='nosound'?"I couldn't find sound this browser can open in it.":err.message==='quiet'?"I heard no clear notes. Check the recording has sound.":"Something went wrong ("+(err.name||'error')+").";
     say(why+' File: '+f.name)}
