@@ -130,9 +130,10 @@ function unlockSound(){
   ac??=new (window.AudioContext||window.webkitAudioContext)();
   if(ac.state!=='running'){ac.resume();const q=ac.createBufferSource();q.buffer=ac.createBuffer(1,1,22050);q.connect(ac.destination);q.start()}
 }
-for(const ev of['touchend','click'])addEventListener(ev,()=>{unlockSound();loadPiano()},true);
+for(const ev of['touchend','click'])addEventListener(ev,()=>unlockSound(),true);
 const ringing=new Map();
 /* real grand piano recordings (Salamander, Alexander Holm, CC BY 3.0), one every three keys */
+let usedSimple=false;
 const samples=new Map();let loading=null,bus=null;
 function loadPiano(){
   ac??=new (window.AudioContext||window.webkitAudioContext)();
@@ -679,6 +680,7 @@ async function fromVideo(f,buf){
 async function listen(buf,limit=180){
   const load=src=>new Promise((ok,no)=>{const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=()=>{t.remove();no(new Error('load'))};document.head.append(t)});
   say('Loading the piano listener…');
+  samples.clear();loading=null;
   ac??=new (window.AudioContext||window.webkitAudioContext)();
   let a;
   try{a=await ac.decodeAudioData(buf.slice(0))}
@@ -691,7 +693,7 @@ async function listen(buf,limit=180){
     notes=await window.pianoRead(await mono(44100),p=>say('Listening closely… '+Math.round(p*100)+'% (can take a few minutes, keep the app open)'));
   }catch(err){
     console.warn('piano listener failed',err);
-    say('Using the simpler listener…');
+    usedSimple=true;say('Using the simpler listener…');
     if(!window.transcribe)await load('transcribe.js');
     notes=tidy(await window.transcribe(await mono(22050),p=>say('Listening… '+Math.round(p*100)+'%')));
   }
@@ -736,11 +738,11 @@ $('file').onchange=async e=>{
   try{
     say('Opening…');const buf=await f.arrayBuffer();
     const midiFile=/\.midi?$/i.test(f.name);
-    let notes,seen=false;
+    let notes,seen=false;usedSimple=false;
     if(midiFile)notes=readMidi(buf);
     else if(f.type.startsWith('video')||/\.(mov|mp4|m4v|webm)$/i.test(f.name))({notes,seen=false}=await fromVideo(f,buf));
     else notes=await listen(buf);
-    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':' (listened to the sound)'));
+    addSong(f.name.replace(/\.\w+$/,'').slice(0,18),notes);say('Lesson ready: '+notes.length+' notes'+(seen?' (read from the video keys)':midiFile?'':usedSimple?' (SIMPLER listener, less accurate)':' (piano listener)'));
   }catch(err){
     const why=err.message==='nosound'?"I couldn't find sound this browser can open in it.":err.message==='quiet'?"I heard no clear notes. Check the recording has sound.":"Something went wrong ("+(err.name||'error')+").";
     say(why+' File: '+f.name)}
