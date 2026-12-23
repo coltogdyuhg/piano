@@ -1,4 +1,4 @@
-piano.onnx, dot.onnx, mel.bin: converted from Transkun 2.0 by Yujia Yan (https://github.com/Yujia-Yan/Transkun)
+piano2.onnx, score.onnx, attr.onnx, mel.bin: converted from Transkun 2.0 by Yujia Yan (https://github.com/Yujia-Yan/Transkun)
 
 MIT License
 

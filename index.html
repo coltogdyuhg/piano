@@ -19,6 +19,11 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
 <body>
 <style>
 [hidden]{display:none!important}
+#wiz{position:fixed;inset:0;z-index:9;background:#0e0c22e6;display:grid;place-items:center;padding:20px}
+#wiz>div{background:#2a1f4d;border-radius:18px;padding:20px;max-width:420px;font-size:18px;line-height:1.4}
+#wiz small{display:block;min-height:20px;margin-top:6px;font-size:14px;color:#c8c3e6}
+#wiz .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+#wiz button{font-size:17px;padding:12px 16px}
 #home{position:fixed;inset:0;z-index:5;overflow:auto;background:linear-gradient(#0e0c22,#2a1648);padding:calc(24px + env(safe-area-inset-top)) 16px 24px}
 #home h2{font-size:32px;margin:0 0 4px;text-align:center}
 #home p{color:#c8c3e6;text-align:center;margin:0 0 18px}
@@ -62,23 +67,20 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
   <button id="keys">88 keys ✓</button>
   <button id="connect">🎹 Connect piano</button>
   <button id="ble">ᛒ Bluetooth</button>
-  <button id="tester">Set up colors</button>
-  <button id="t1" hidden>Light middle C</button>
-  <button id="tch" hidden></button>
-  <button id="tval" hidden></button>
-  <button id="toff" hidden>All off</button>
-  <button id="allch" hidden>Show all 16 channels</button>
-  <button id="allval" hidden>Show 16 values</button>
-  <button data-save="Orange" hidden>Save Orange</button>
-  <button data-save="Red" hidden>Save Red</button>
-  <button data-save="Green" hidden>Save Green</button>
-  <button data-save="Blue" hidden>Save Blue</button>
-  <button data-save="Yellow" hidden>Save Yellow</button>
+  <button id="tester">💡 Fix lights</button>
+  <button id="fixl">💡 Fix lights</button>
   <button id="down" hidden>◀ Lower</button>
   <button id="up" hidden>Higher ▶</button>
   <button id="rec" hidden>Record</button>
   <button id="save" hidden>Save as lesson</button>
 </header>
+<div id="wiz" hidden>
+  <div>
+    <b id="wizStep"></b><small id="wizFound"></small>
+    <div class="row"><button data-wiz="Blue" style="background:#4299ff">Blue</button><button data-wiz="Orange" style="background:#e07a14">Orange</button><button data-wiz="Yellow" style="background:#ffd633;color:#222">Yellow</button><button data-wiz="Red" style="background:#e0304a">Red</button><button data-wiz="Green" style="background:#1fa85a">Green</button><button data-wiz="">No light / other</button></div>
+    <div class="row"><button id="wizDone">Finish and save</button><button id="wizStop">Cancel</button></div>
+  </div>
+</div>
 <div id="msg" role="status" style="padding:0 12px;color:#c8c3e6;font-size:13px"></div>
 <canvas id="c"></canvas>
 <script>
@@ -142,31 +144,37 @@ function loadPiano(){
     return fetch('keys/'+name+'.mp3').then(r=>{if(!r.ok)throw new Error(name);return r.arrayBuffer()}).then(d=>ac.decodeAudioData(d)).then(a=>samples.set(n,a));
   })).catch(()=>{loading=null});
 }
-/* make every channel of the real piano a grand piano, so no part comes out as an organ or another voice */
+/* make the channels this app uses play a grand piano, never an organ (channel 10 is the drum kit) */
 function grandPiano(){
   if(!out)return;
-  for(let c=0;c<16;c++){out.send([0xb0|c,0,0]);out.send([0xb0|c,32,0]);out.send([0xc0|c,0])}
+  for(const c of new Set([1,...Object.values(cal).map(c=>c.ch)]))if(c!==10){out.send([0xb0|(c-1),0,0]);out.send([0xb0|(c-1),32,0]);out.send([0xc0|(c-1),0])}
 }
-function sound(n,dur=.6){
-  if(out){                                  // connected: the piano itself plays it
-    clearTimeout(ringing.get(n));
-    out.send([0x90,n,80]);
-    ringing.set(n,setTimeout(()=>{ringing.delete(n);out&&out.send([0x80,n,0])},Math.max(.15,dur)*1000));
+/* v = how hard it was played, wait = seconds from now, name = light color on the real piano */
+function sound(n,dur=.6,v=80,wait=0,name=null){
+  if(out){                                  // connected: one message both plays the key and lights it
+    const c=name?lightFor(name):null,ch=c&&(c.val===1||c.val===64)&&c.ch!==10?c.ch:1;
+    setTimeout(()=>{
+      if(!out)return;
+      const old=ringing.get(n);if(old){clearTimeout(old.timer);out.send([0x80|(old.ch-1),n,0])}
+      lit.delete(n);out.send([0x90|(ch-1),n,Math.max(25,Math.min(120,v))]);
+      ringing.set(n,{ch,timer:setTimeout(()=>{ringing.delete(n);if(out)out.send([0x80|(ch-1),n,0])},Math.max(.12,dur)*1000)});
+    },wait*1000);
     return;
   }
   ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();loadPiano();
   let base=null;for(const k of samples.keys())if(base===null||Math.abs(k-n)<Math.abs(base-n))base=k;
   if(base===null)return;
   if(!bus){bus=ac.createDynamicsCompressor();bus.threshold.value=-12;bus.connect(ac.destination)}
-  const t=ac.currentTime,q=ac.createBufferSource(),g=ac.createGain(),end=t+Math.max(.35,dur);
+  const t=ac.currentTime+wait,q=ac.createBufferSource(),g=ac.createGain(),end=t+Math.max(.35,dur),loud=.6*Math.min(1.3,Math.max(.12,(v/80)**1.7));
   q.buffer=samples.get(base);q.playbackRate.value=2**((n-base)/12);
-  g.gain.setValueAtTime(.6,t);g.gain.setValueAtTime(.6,end);g.gain.setTargetAtTime(0,end,.18);     // the damper comes down
+  g.gain.setValueAtTime(loud,t);g.gain.setValueAtTime(loud,end);g.gain.setTargetAtTime(0,end,.18);     // the damper comes down
   q.connect(g).connect(bus);q.start(t);q.stop(end+1.2);
 }
+function hush(){for(const[n,r]of ringing){clearTimeout(r.timer);if(out)out.send([0x80|(r.ch-1),n,0])}ringing.clear()}
 function steps(){
   const s=songs[si];
   if(cache.song!==s||cache.level!==level){
-    let out=[];for(const e of s.notes){const l=out.at(-1);if(l&&e.t-l.t<.09)l.notes.push(e);else out.push({t:e.t,notes:[e]})}
+    let out=[];for(const e of s.notes){const l=out.at(-1);if(l&&e.t-l.t<.05)l.notes.push(e);else out.push({t:e.t,notes:[e]})}
     if(level<2){
       const split=s.notes.some(e=>handOf(e)==='R');
       out=out.map(w=>{
@@ -207,7 +215,7 @@ function ui(){
   $('rec').textContent=recording?'■ Stop':'⏺ Record';$('rec').classList.toggle('on',recording);
   $('replay').hidden=$('save').hidden=!m||recording||!recorded.length;
   $('replay').textContent=replay?'■ Stop replay':'▶ Replay';
-  $('tester').hidden=!g;$('mine').hidden=!g;
+  $('tester').hidden=!g;$('fixl').hidden=!l||!out;$('mine').hidden=!g;
   $('mine').textContent=mine?'Color my presses ✓':'Color my presses';
   for(const b of document.querySelectorAll('[data-show]')){b.hidden=!g;b.classList.toggle('on',b.dataset.show===show)}
   $('keys').textContent=full?'88 keys ✓':'Big keys';
@@ -216,15 +224,15 @@ function ui(){
   $('listen').textContent=listening?'■ Stop listening':'🎧 Listen';$('listen').classList.toggle('on',!!listening);
   $('level').textContent=['Easy','Medium','Hard'][level]+' ›';
 }
-const restart=()=>{listening=null;need=null;index=0;time=-2;ui()};
+const restart=()=>{hush();listening=null;need=null;index=0;time=-2;ui()};
 const stopReplay=()=>{if(!replay)return;for(const a of replay.active)a.item.end=now();replay=null};
 const stop=()=>{recording=false;[...held.keys()].forEach(release);stopReplay();trail=[...recorded]};
 function go(m){
   stop();listening=null;mode=m;trail=[];
-  if(testing){testing=false;lightOff();sigs.clear();testUi()}
+  if(wizard)wizEnd(false);
   $('home').hidden=m==='home';$('home').hidden=m!=='home';
   if(m==='learn')restart();else ui();
-  if(m==='lights'&&!Object.keys(cal).length)say('Tap "Set up colors" once so your piano shows the right colors.');else say('');
+  if(m==='lights'&&!Object.keys(cal).length)say('Tap "Fix lights" once so your piano shows the right colors.');else say('');
 }
 $('goHome').onclick=()=>go('home');
 $('hPlay').onclick=()=>go('learn');
@@ -251,14 +259,18 @@ $('listen').onclick=async()=>{
 };
 function listenTick(dt){
   if(!listening)return;
-  const all=steps();time+=dt*speed;
-  while(listening.i<all.length&&all[listening.i].t<=time){
-    for(const e of all[listening.i].notes){sound(e.n,e.d/speed);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
-    listening.i++;
+  const all=steps(),AHEAD=.06;
+  listening.line??=all.flatMap((w,i)=>w.notes.map(e=>({e,i}))).sort((a,b)=>a.e.t-b.e.t);
+  listening.k??=0;time+=dt*speed;
+  const line=listening.line;
+  while(listening.k<line.length&&line[listening.k].e.t<=time+AHEAD*speed){
+    const{e,i}=line[listening.k++];
+    sound(e.n,e.d/speed,e.v,Math.max(0,(e.t-time)/speed),THEMES[th]==='Hands'?(handOf(e)==='L'?'Yellow':'Blue'):nameAt(i));
+    burst(e.n,noteColor(e,i));listening.active.push({e,i,until:e.t+e.d});listening.i=Math.max(listening.i,i+1);
   }
   listening.active=listening.active.filter(a=>time<a.until);
   index=Math.min(listening.i,all.length);
-  if(listening.i>=all.length&&!listening.active.length)restart();
+  if(listening.k>=line.length&&!listening.active.length)restart();
 }
 $('keys').onclick=()=>{full=!full;ui()};
 $('down').onclick=()=>{base=Math.max(24,base-12)};
@@ -275,7 +287,7 @@ function playback(t){
   if(!replay)return;
   while(replay.i<replay.notes.length&&replay.t0+replay.notes[replay.i].t<=t){
     const e=replay.notes[replay.i++],item={n:e.n,start:t,end:null,color:color(replay.i)};
-    trail.push(item);replay.active.push({e,item,until:t+e.d});sound(e.n,e.d);burst(e.n,item.color);
+    trail.push(item);replay.active.push({e,item,until:t+e.d});sound(e.n,e.d,80,0,'Orange');burst(e.n,item.color);
   }
   replay.active=replay.active.filter(a=>{if(t<a.until)return true;a.item.end=t;return false});
   if(replay.i>=replay.notes.length&&!replay.active.length){replay=null;ui()}
@@ -286,12 +298,14 @@ $('save').onclick=()=>{
 };
 
 /* real piano (needs a browser with Web MIDI) */
-let out=null,ch=1,val=1,testing=false,litKey='',cal={};
+let out=null,cal={};
 const lit=new Map();
 try{cal=JSON.parse(localStorage.getItem('cal'))||{}}catch{}
-function off(n){if(lit.has(n)&&out)out.send([0x80|(lit.get(n)-1),n,0]);lit.delete(n)}
+/* the color as this piano shows it; if it can't show that one, the closest it can */
+const DEFAULT={ch:1,val:1},NEAR={Yellow:['Orange','Green','Red'],Orange:['Yellow','Red','Green'],Red:['Orange','Yellow'],Green:['Blue','Yellow'],Blue:['Green','Red']};
+function lightFor(name){for(const c of[name,...(NEAR[name]||[])])if(cal[c])return cal[c];return DEFAULT}
+function off(n){const l=lit.get(n);if(l&&out)out.send([0x80|(l.c.ch-1),n,0]);lit.delete(n)}
 function lightOff(){[...lit.keys()].forEach(off)}
-function lightOn(n,c,v){if(out){out.send([0x90|(c-1),n,v]);lit.set(n,c)}}
 const nameAt=i=>THEMES[th]==='Hands'?'Blue':THEMES[th]==='Christmas'?(i%2?'Green':'Red'):THEMES[th]==='Rainbow'?['Red','Orange','Green','Blue'][i%4]:THEMES[th];
 let show='Red + Green',mine=false,replay=null;
 const FOUR=['Red','Orange','Green','Blue'];
@@ -304,44 +318,61 @@ function showName(n){
 }
 function desired(){
   const d=new Map();
-  if(listening){for(const a of listening.active)d.set(a.e.n,[THEMES[th]==='Hands'?(handOf(a.e)==='L'?'Yellow':'Blue'):nameAt(a.i),a.e.t])}
-  else if(mode==='learn'){const p=pending();if(p)for(const e of p.w.notes)if(p.has(e.n))d.set(e.n,[THEMES[th]==='Hands'?(handOf(e)==='L'?'Yellow':'Blue'):nameAt(index),index])}
+  if(listening||replay)return d;                       // the playing notes light their own keys
+  if(mode==='learn'){const p=pending();if(p)for(const e of p.w.notes)if(p.has(e.n))d.set(e.n,[THEMES[th]==='Hands'?(handOf(e)==='L'?'Yellow':'Blue'):nameAt(index),index])}
   else if(mode==='lights'){
     for(let n=21;n<=108;n++){const c=showName(n);if(c)d.set(n,[c,0])}
     if(mine)for(const e of held.values())d.set(e.n,[show==='Off'?'Red':showName(e.n),e.start]);
-  }else if(replay)for(const a of replay.active)d.set(a.e.n,['Orange',a.e.t]);
+  }
   return d;
 }
-const sigs=new Map();
+let lastFresh=0;
 function syncLight(){
-  if(testing||!out)return;
-  const want=new Map();
-  for(const[n,[name,tag]]of desired()){const c=cal[name]||(name==='Yellow'&&cal.Orange)||{ch,val};want.set(n,{c,sig:c.ch+','+c.val+','+tag})}
-  for(const n of[...sigs.keys()])if(want.get(n)?.sig!==sigs.get(n)){off(n);sigs.delete(n)}
-  for(const[n,w]of want)if(!sigs.has(n)){lightOn(n,w.c.ch,w.c.val);sigs.set(n,w.sig)}
+  if(wizard||!out)return;
+  const want=desired(),t=now(),busy=n=>ringing.has(n)||held.has('m'+n);   // never cut off a note that is sounding
+  for(const[n,l]of[...lit])if(!busy(n)){const w=want.get(n);if(!w||w[0]+w[1]!==l.sig)off(n)}
+  for(const[n,[name,tag]]of want)if(!lit.has(n)&&!busy(n)){const c=lightFor(name);out.send([0x90|(c.ch-1),n,c.val]);lit.set(n,{c,sig:name+tag,at:t,tries:0})}
+  // Bluetooth can lose a message, so keep reminding the piano which keys should be lit
+  if(t-lastFresh<.05||out.waiting?.()>4)return;
+  let old=null;
+  for(const[n,l]of lit)if(!busy(n)&&t-l.at>(l.tries<2?.2:1.2)&&(!old||l.at<old[1].at))old=[n,l];
+  if(old){const[n,l]=old;out.send([0x90|(l.c.ch-1),n,l.c.val]);l.at=t;l.tries++;lastFresh=t}
 }
-function testUi(){
-  $('tester').textContent=testing?'Done setting up':'Set up colors';
-  $('tch').textContent='Channel '+ch+' +';$('tval').textContent='Value '+val+' +';
-  $('tester').classList.toggle('on',testing);
-  for(const b of document.querySelectorAll('#t1,#tch,#tval,#toff,#allch,#allval,[data-save]'))b.hidden=!testing;
-  for(const b of document.querySelectorAll('[data-save]'))b.classList.toggle('on',!!cal[b.dataset.save]);
+/* color setup: light some keys, ask what the person sees, remember it */
+let wizard=null;
+const WIZ=[1,2,3,4,5,6,7,8,9,11,12,13,14,15,16],SHOWKEYS=[60,62,64,65,67];
+function wizLight(on){for(let r=0;r<(on?2:1);r++)for(const n of SHOWKEYS)out&&out.send([(on?0x90:0x80)|(WIZ[wizard.i]-1),n,on?wizard.val:0])}
+function wizShow(){
+  $('wiz').hidden=false;$('wizStep').textContent='Look at the keys around middle C. What color are the lights? ('+(wizard.i+1)+' of '+WIZ.length+')';
+  $('wizFound').textContent=Object.keys(wizard.found).length?'Found so far: '+Object.keys(wizard.found).join(', '):'';
+  wizLight(true);
 }
-const testLight=()=>{testUi();lightOff();lightOn(60,ch,val);say(out?'Sent channel '+ch+', value '+val:'Connect the piano first.')};
-$('tester').onclick=()=>{testing=!testing;lightOff();sigs.clear();testUi()};
-$('t1').onclick=testLight;
-function testMany(byChannel){
-  lightOff();if(!out)return say('Connect the piano first.');
-  for(let i=0;i<16;i++)lightOn(60+i,byChannel?i+1:ch,byChannel?val:1+i*8);
-  say(byChannel?'16 keys from middle C up (black keys too) = channels 1 to 16.':'16 keys from middle C up = values 1, 9, 17 … 121 on channel '+ch+'.');
+function wizEnd(save){
+  if(wizard.timer)clearTimeout(wizard.timer);
+  wizLight(false);
+  if(save&&Object.keys(wizard.found).length){cal=wizard.found;try{localStorage.setItem('cal',JSON.stringify(cal))}catch{}say('Saved. Your piano can show: '+Object.keys(cal).join(', ')+'.')}
+  else say(save?'No lights showed up. Check that the Key Lights button on the piano is on.':'');
+  wizard=null;$('wiz').hidden=true;lit.clear();grandPiano();
 }
-$('allch').onclick=()=>testMany(true);
-$('allval').onclick=()=>testMany(false);
-$('tch').onclick=()=>{ch=ch%16+1;testLight()};
-$('tval').onclick=()=>{val=val%127+1;testLight()};
-$('toff').onclick=()=>{lightOff();if(out)for(let c=0;c<16;c++)out.send([0xb0|c,123,0])};
-for(const b of document.querySelectorAll('[data-save]'))b.onclick=()=>{cal[b.dataset.save]={ch,val};try{localStorage.setItem('cal',JSON.stringify(cal))}catch{}testUi();say(b.dataset.save+' saved')};
-function fromPiano([st,n,v]){const t=st&0xf0,id='m'+n;if(t===0x90&&v){release(id);press(n,id,true)}else if(t===0x80||t===0x90){release(id);setTimeout(()=>sigs.delete(n),90)}}
+function wizPick(name){
+  if(!wizard||wizard.timer)return;
+  if(name&&!wizard.found[name])wizard.found[name]={ch:WIZ[wizard.i],val:wizard.val};
+  wizLight(false);
+  if(++wizard.i>=WIZ.length||wizard.val===1&&wizard.i===4&&!Object.keys(wizard.found).length){
+    if(wizard.val===1&&!Object.keys(wizard.found).length){wizard.i=0;wizard.val=64}   // maybe it ignores very soft notes
+    else{wizard.i=WIZ.length-1;return wizEnd(true)}
+  }
+  wizard.timer=setTimeout(()=>{wizard.timer=0;wizShow()},300);
+}
+function fixLights(){
+  if(!out)return say('Connect the piano first, then tap Fix lights.');
+  if(mode==='learn')restart();
+  lightOff();wizard={i:0,val:1,found:{},timer:0};wizShow();
+}
+for(const b of document.querySelectorAll('[data-wiz]'))b.onclick=()=>wizPick(b.dataset.wiz);
+$('wizDone').onclick=()=>wizard&&wizEnd(true);$('wizStop').onclick=()=>wizard&&wizEnd(false);
+$('tester').onclick=$('fixl').onclick=fixLights;
+function fromPiano([st,n,v]){const t=st&0xf0,id='m'+n;if(t===0x90&&v){release(id);press(n,id,true)}else if(t===0x80||t===0x90){release(id);setTimeout(()=>{if(!held.has(id)&&!ringing.has(n))off(n)},60)}}
 
 /* Bluetooth MIDI, talking to the piano directly */
 const BLE_SERVICE='03b80e5a-ede8-4b33-a751-6ce34ec4c700',BLE_IO='7772e5db-3868-4112-a1a9-f2669d106bf3';
@@ -357,18 +388,20 @@ function readBle(view){
   }
 }
 function bleOutput(ch){
-  const queue=[];let busy=false;
-  const write=d=>ch.writeValueWithoutResponse?ch.writeValueWithoutResponse(d):ch.writeValue(d);
+  const queue=[];let busy=false,fails=0;
+  const write=d=>Promise.race([ch.writeValueWithoutResponse?ch.writeValueWithoutResponse(d):ch.writeValue(d),new Promise(ok=>setTimeout(ok,400))]);
   async function pump(){
     if(busy)return;busy=true;
     while(queue.length){
-      const ms=Math.floor(performance.now())%8192,packet=[0x80|(ms>>7)];
-      for(const m of queue.splice(0,4))packet.push(0x80|(ms&127),...m);  // fits the 20-byte limit
-      try{await write(new Uint8Array(packet))}catch{queue.length=0;say('Bluetooth stopped responding. Tap Bluetooth to reconnect.')}
+      const ms=Math.floor(performance.now())%8192,packet=[0x80|(ms>>7)],some=queue.slice(0,4);
+      for(const m of some)packet.push(0x80|(ms&127),...m);  // fits the 20-byte limit
+      try{await write(new Uint8Array(packet));queue.splice(0,some.length);fails=0}
+      catch{if(++fails>20){queue.length=0;fails=0;say('Bluetooth stopped responding. Tap Bluetooth to reconnect.')}await new Promise(r=>setTimeout(r,20))}
+      await new Promise(r=>setTimeout(r,12));                // sending faster than the radio makes phones drop messages
     }
     busy=false;
   }
-  return{send(m){queue.push([...m]);pump()}};
+  return{send(m){queue.push([...m]);pump()},waiting:()=>queue.length};
 }
 $('ble').onclick=async()=>{
   if(!navigator.bluetooth)return say("This browser can't use Bluetooth directly. On iPhone, try the Bluefy browser, or pair inside your MIDI browser and tap Connect piano.");
@@ -379,10 +412,10 @@ $('ble').onclick=async()=>{
     const io=await(await(await device.gatt.connect()).getPrimaryService(BLE_SERVICE)).getCharacteristic(BLE_IO);
     await io.startNotifications();
     io.addEventListener('characteristicvaluechanged',e=>readBle(e.target.value));
-    out=bleOutput(io);lit.clear();sigs.clear();
-    grandPiano();$('ble').classList.add('on');say('Connected by Bluetooth: '+(device.name||'piano'));
-    device.addEventListener('gattserverdisconnected',()=>{out=null;lit.clear();sigs.clear();$('ble').classList.remove('on');say('Bluetooth disconnected.')});
-  }catch(e){say(e.name==='NotFoundError'?'No piano picked. Turn on the piano\'s Bluetooth and try again.':"Bluetooth didn't connect. Unpair the piano from other devices and try again.")}
+    out=bleOutput(io);lit.clear();
+    grandPiano();$('ble').classList.add('on');ui();say('Connected by Bluetooth: '+(device.name||'piano')+(Object.keys(cal).length?'':'. Tap Fix lights once to set the colors.'));
+    device.addEventListener('gattserverdisconnected',()=>{out=null;lit.clear();$('ble').classList.remove('on');ui();say('Bluetooth disconnected.')});
+  }catch(e){console.warn('bluetooth',e);say(e.name==='NotFoundError'?'No piano picked. Turn on the piano\'s Bluetooth and try again.':"Bluetooth didn't connect. Unpair the piano from other devices and try again.")}
 };
 $('connect').onclick=async()=>{
   if(!navigator.requestMIDIAccess)return say("This browser can't reach a piano. On iPhone, open this site in a MIDI browser app, not Safari.");
@@ -391,9 +424,9 @@ $('connect').onclick=async()=>{
     const hook=()=>{
       const pick=l=>l.find(p=>/symphony|williams/i.test(p.name))||l[0];
       const ins=[...m.inputs.values()];ins.forEach(p=>p.onmidimessage=null);
-      const i=pick(ins);out=pick([...m.outputs.values()])||null;lit.clear();sigs.clear();
+      const i=pick(ins);out=pick([...m.outputs.values()])||null;lit.clear();
       if(i)i.onmidimessage=e=>fromPiano(e.data);grandPiano();
-      $('connect').classList.toggle('on',!!i);
+      $('connect').classList.toggle('on',!!i);ui();
       say(i?'Connected: '+i.name:'No piano found. Check the cable and that the piano is on.');
     };
     m.onstatechange=hook;hook();
@@ -651,6 +684,31 @@ function tidy(found){
   }).sort((a,b)=>a.t-b.t);
 }
 /* notes (including chords) from sound, using Spotify's Basic Pitch model */
+/* share the notes between two hands: each hand reaches about an octave and doesn't jump around */
+function giveHands(notes){
+  const groups=[];for(const e of notes){const g=groups.at(-1);if(g&&e.t-g[0].t<.05)g.push(e);else groups.push([e])}
+  const LO=43,HI=79,size=HI-LO+1,rows=[];let cost=null;
+  let a=0,b=0;
+  groups.forEach((g,gi)=>{
+    while(groups[a][0].t<g[0].t-.35)a++;
+    while(b<groups.length&&groups[b][0].t<g[0].t+.35)b++;
+    const near=groups.slice(a,b).flat().map(e=>e.n),here=g.map(e=>e.n),mine=new Float64Array(size);
+    for(let i=0;i<size;i++){
+      const at=LO+i;let c=.04*Math.abs(at-60);
+      for(const[set,w]of[[here,3],[near,.5]])for(const side of[set.filter(n=>n<at),set.filter(n=>n>=at)])if(side.length)c+=w*Math.max(0,Math.max(...side)-Math.min(...side)-12);
+      let below=-1,above=999;for(const n of near){if(n<at)below=Math.max(below,n);else above=Math.min(above,n)}
+      if(below>0&&above<999)c-=.12*Math.min(10,above-below);
+      mine[i]=c;
+    }
+    const from=new Int16Array(size);
+    if(cost){const next=new Float64Array(size);for(let i=0;i<size;i++){let m=Infinity;for(let k=0;k<size;k++){const v=cost[k]+.25*Math.abs(i-k);if(v<m){m=v;from[i]=k}}next[i]=m+mine[i]}cost=next}else cost=mine;
+    rows.push(from);
+  });
+  if(!cost)return notes;
+  let i=cost.indexOf(Math.min(...cost));
+  for(let g=groups.length-1;g>=0;g--){for(const e of groups[g])e.h=e.n<LO+i?'L':'R';i=rows[g][i]}
+  return notes;
+}
 /* do the keys seen in the video match what the video sounds like? Real hands on a real piano don't. */
 function agreement(seen,heard,upTo){
   const A=seen.map(e=>({n:e.n,t:e.t+seen.start})).filter(e=>e.t<upTo-1),B=heard.map(e=>({n:e.n,t:e.t+heard.start})).filter(e=>e.t<upTo-1);
@@ -665,7 +723,7 @@ function agreement(seen,heard,upTo){
 }
 /* a tutorial video is copied from its keys; any other video is listened to */
 async function fromVideo(f,buf){
-  const SAMPLE=45,quick=await watch(f,SAMPLE);
+  const SAMPLE=24,quick=await watch(f,SAMPLE);
   if(!quick)return{notes:await listen(buf)};
   say('Checking the keys against the sound…');
   let heard=null;try{heard=await listen(buf,SAMPLE)}catch{}
@@ -686,11 +744,14 @@ async function listen(buf,limit=180){
   try{a=await ac.decodeAudioData(buf.slice(0))}
   catch(err){const inner=await soundFromVideo(buf);if(!inner)throw new Error('nosound');a=await ac.decodeAudioData(inner)}
   const sec=Math.min(a.duration,limit);
-  const mono=async rate=>{const off=new OfflineAudioContext(1,Math.ceil(sec*rate),rate),src=off.createBufferSource();src.buffer=a;src.connect(off.destination);src.start();return off.startRendering()};
+  let rate=1;
+  const mono=async hz=>{const off=new OfflineAudioContext(1,Math.ceil(sec/rate*hz),hz),src=off.createBufferSource();src.buffer=a;src.playbackRate.value=rate;src.connect(off.destination);src.start();return off.startRendering()};
   let notes;
   try{
-    if(!window.pianoRead)await load('piano.js');
-    notes=await window.pianoRead(await mono(44100),p=>say('Listening closely… '+Math.round(p*100)+'% (can take a few minutes, keep the app open)'));
+    if(!window.pianoRead)await load('piano2.js');
+    const plain=await mono(44100),tune=window.tuningOf(plain);
+    if(Math.abs(tune)>.04)rate=2**(-tune/12);            // a sped-up or out-of-tune recording: play it back in tune first
+    notes=await window.pianoRead(rate===1?plain:await mono(44100),p=>say('Listening closely… '+Math.round(p*100)+'% (can take a few minutes, keep the app open)'));
   }catch(err){
     console.warn('piano listener failed',err);
     usedSimple=true;say('Using the simpler listener…');
@@ -699,7 +760,7 @@ async function listen(buf,limit=180){
   }
   if(!notes.length)throw new Error('quiet');
   const t0=notes[0].t;
-  const res=notes.map(e=>({n:e.n,t:e.t-t0,d:e.d}));res.start=t0;return res;
+  const res=giveHands(notes.map(e=>({n:e.n,t:+((e.t-t0)*rate).toFixed(3),d:+(e.d*rate).toFixed(3),v:e.v??80})));res.start=t0*rate;return res;
 }
 function readMidi(buf){
   const d=new DataView(buf);let p=0;
