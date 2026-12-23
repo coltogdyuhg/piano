@@ -50,6 +50,7 @@ canvas{flex:1;min-height:0;width:100%;touch-action:none;display:block}
   <button id="octUp" hidden>Octave +</button>
   <button id="listen" hidden>🎧 Listen</button>
   <button id="level" hidden></button>
+  <button id="speed" hidden>Speed 100% ›</button>
   <button id="mine" hidden></button>
   <button id="replay" hidden>▶ Replay</button>
   <button id="theme"></button>
@@ -129,8 +130,22 @@ function unlockSound(){
   ac??=new (window.AudioContext||window.webkitAudioContext)();
   if(ac.state!=='running'){ac.resume();const q=ac.createBufferSource();q.buffer=ac.createBuffer(1,1,22050);q.connect(ac.destination);q.start()}
 }
-for(const ev of['touchend','click'])addEventListener(ev,unlockSound,true);
+for(const ev of['touchend','click'])addEventListener(ev,()=>{unlockSound();loadPiano()},true);
 const ringing=new Map();
+/* real grand piano recordings (Salamander, Alexander Holm, CC BY 3.0), one every three keys */
+const samples=new Map();let loading=null,bus=null;
+function loadPiano(){
+  ac??=new (window.AudioContext||window.webkitAudioContext)();
+  return loading??=Promise.all(Array.from({length:30},(_,i)=>{
+    const n=21+i*3,name=['A','C','Ds','Fs'][i%4]+(Math.floor(n/12)-1);
+    return fetch('keys/'+name+'.mp3').then(r=>{if(!r.ok)throw new Error(name);return r.arrayBuffer()}).then(d=>ac.decodeAudioData(d)).then(a=>samples.set(n,a));
+  })).catch(()=>{loading=null});
+}
+/* make every channel of the real piano a grand piano, so no part comes out as an organ or another voice */
+function grandPiano(){
+  if(!out)return;
+  for(let c=0;c<16;c++){out.send([0xb0|c,0,0]);out.send([0xb0|c,32,0]);out.send([0xc0|c,0])}
+}
 function sound(n,dur=.6){
   if(out){                                  // connected: the piano itself plays it
     clearTimeout(ringing.get(n));
@@ -138,10 +153,14 @@ function sound(n,dur=.6){
     ringing.set(n,setTimeout(()=>{ringing.delete(n);out&&out.send([0x80,n,0])},Math.max(.15,dur)*1000));
     return;
   }
-  ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
-  const t=ac.currentTime,f=440*2**((n-69)/12),g=ac.createGain();
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+1.4);g.connect(ac.destination);
-  for(const[m,v]of[[1,1],[2,.3],[3,.1]]){const o=ac.createOscillator(),a=ac.createGain();o.frequency.value=f*m;a.gain.value=v;o.connect(a).connect(g);o.start(t);o.stop(t+1.4)}
+  ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();loadPiano();
+  let base=null;for(const k of samples.keys())if(base===null||Math.abs(k-n)<Math.abs(base-n))base=k;
+  if(base===null)return;
+  if(!bus){bus=ac.createDynamicsCompressor();bus.threshold.value=-12;bus.connect(ac.destination)}
+  const t=ac.currentTime,q=ac.createBufferSource(),g=ac.createGain(),end=t+Math.max(.35,dur);
+  q.buffer=samples.get(base);q.playbackRate.value=2**((n-base)/12);
+  g.gain.setValueAtTime(.6,t);g.gain.setValueAtTime(.6,end);g.gain.setTargetAtTime(0,end,.18);     // the damper comes down
+  q.connect(g).connect(bus);q.start(t);q.stop(end+1.2);
 }
 function steps(){
   const s=songs[si];
@@ -191,7 +210,7 @@ function ui(){
   $('mine').textContent=mine?'Color my presses ✓':'Color my presses';
   for(const b of document.querySelectorAll('[data-show]')){b.hidden=!g;b.classList.toggle('on',b.dataset.show===show)}
   $('keys').textContent=full?'88 keys ✓':'Big keys';
-  $('listen').hidden=$('level').hidden=!l;
+  $('listen').hidden=$('level').hidden=$('speed').hidden=!l;
   $('octDown').hidden=$('octUp').hidden=!l||si<3;
   $('listen').textContent=listening?'■ Stop listening':'🎧 Listen';$('listen').classList.toggle('on',!!listening);
   $('level').textContent=['Easy','Medium','Hard'][level]+' ›';
@@ -222,15 +241,18 @@ const shift=by=>{
 };
 $('octDown').onclick=()=>shift(-12);$('octUp').onclick=()=>shift(12);
 $('level').onclick=()=>{level=(level+1)%3;restart()};
-$('listen').onclick=()=>{
+let speed=1;
+$('speed').onclick=()=>{speed=speed===1?.75:speed===.75?.5:1;$('speed').textContent='Speed '+speed*100+'% ›'};
+$('listen').onclick=async()=>{
   if(listening)return restart();
+  if(out)grandPiano();else{say('Getting the piano sound…');await loadPiano();say('')}
   restart();listening={i:0,active:[]};time=-.5;ac??=new (window.AudioContext||window.webkitAudioContext)();ac.resume();ui();
 };
 function listenTick(dt){
   if(!listening)return;
-  const all=steps();time+=dt;
+  const all=steps();time+=dt*speed;
   while(listening.i<all.length&&all[listening.i].t<=time){
-    for(const e of all[listening.i].notes){sound(e.n,e.d);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
+    for(const e of all[listening.i].notes){sound(e.n,e.d/speed);burst(e.n,noteColor(e,listening.i));listening.active.push({e,i:listening.i,until:e.t+e.d})}
     listening.i++;
   }
   listening.active=listening.active.filter(a=>time<a.until);
@@ -357,7 +379,7 @@ $('ble').onclick=async()=>{
     await io.startNotifications();
     io.addEventListener('characteristicvaluechanged',e=>readBle(e.target.value));
     out=bleOutput(io);lit.clear();sigs.clear();
-    $('ble').classList.add('on');say('Connected by Bluetooth: '+(device.name||'piano'));
+    grandPiano();$('ble').classList.add('on');say('Connected by Bluetooth: '+(device.name||'piano'));
     device.addEventListener('gattserverdisconnected',()=>{out=null;lit.clear();sigs.clear();$('ble').classList.remove('on');say('Bluetooth disconnected.')});
   }catch(e){say(e.name==='NotFoundError'?'No piano picked. Turn on the piano\'s Bluetooth and try again.':"Bluetooth didn't connect. Unpair the piano from other devices and try again.")}
 };
@@ -369,7 +391,7 @@ $('connect').onclick=async()=>{
       const pick=l=>l.find(p=>/symphony|williams/i.test(p.name))||l[0];
       const ins=[...m.inputs.values()];ins.forEach(p=>p.onmidimessage=null);
       const i=pick(ins);out=pick([...m.outputs.values()])||null;lit.clear();sigs.clear();
-      if(i)i.onmidimessage=e=>fromPiano(e.data);
+      if(i)i.onmidimessage=e=>fromPiano(e.data);grandPiano();
       $('connect').classList.toggle('on',!!i);
       say(i?'Connected: '+i.name:'No piano found. Check the cable and that the piano is on.');
     };

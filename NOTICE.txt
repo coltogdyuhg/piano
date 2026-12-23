@@ -23,3 +23,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ort.wasm.min.js, ort-wasm-simd-threaded.*: ONNX Runtime Web, MIT License, Copyright (c) Microsoft Corporation
+
+keys/*.mp3: Salamander Grand Piano by Alexander Holm, CC BY 3.0 (creativecommons.org/licenses/by/3.0), shortened.
